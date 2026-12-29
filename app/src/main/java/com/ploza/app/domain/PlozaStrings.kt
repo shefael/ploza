@@ -352,9 +352,69 @@ data class PlozaStrings(
         AppLanguage.SW -> "Hamisha CSV (Excel / Sheets)"
     }
     val quickActionsMenuTitle: String get() = when (language) {
-        AppLanguage.FR -> "Nouvelle opération déclarative"
-        AppLanguage.EN -> "New declarative action"
+        AppLanguage.FR -> "Nouvelle opération"
+        AppLanguage.EN -> "New entry"
         AppLanguage.SW -> "Kitendo kipya"
+    }
+    fun onboardingStepLabel(step: Int, total: Int): String = when (language) {
+        AppLanguage.FR -> "Étape $step sur $total"
+        AppLanguage.EN -> "Step $step of $total"
+        AppLanguage.SW -> "Hatua $step kati ya $total"
+    }
+    val pinCreateTitle: String get() = when (language) {
+        AppLanguage.FR -> "Créer votre code PIN"
+        AppLanguage.EN -> "Create your PIN code"
+        AppLanguage.SW -> "Unda nambari ya PIN"
+    }
+    val pinCreateSubtitle: String get() = when (language) {
+        AppLanguage.FR -> "Protégez l'accès à vos comptes sur cet appareil (4 à 6 chiffres)."
+        AppLanguage.EN -> "Protect access to your accounts on this device (4 to 6 digits)."
+        AppLanguage.SW -> "Linda ufikiaji wa akaunti zako kwenye kifaa hiki (tarakimu 4–6)."
+    }
+    val pinConfirmTitle: String get() = when (language) {
+        AppLanguage.FR -> "Confirmer votre code PIN"
+        AppLanguage.EN -> "Confirm your PIN code"
+        AppLanguage.SW -> "Thibitisha PIN yako"
+    }
+    val pinConfirmSubtitle: String get() = when (language) {
+        AppLanguage.FR -> "Saisissez à nouveau le code pour valider."
+        AppLanguage.EN -> "Re-enter your PIN code to confirm."
+        AppLanguage.SW -> "Ingiza tena nambari yako ya PIN kuthibitisha."
+    }
+    val continueCta: String get() = when (language) {
+        AppLanguage.FR -> "Continuer"
+        AppLanguage.EN -> "Continue"
+        AppLanguage.SW -> "Endelea"
+    }
+    val skipForNow: String get() = when (language) {
+        AppLanguage.FR -> "Passer pour l'instant"
+        AppLanguage.EN -> "Skip for now"
+        AppLanguage.SW -> "Ruka kwa sasa"
+    }
+    val startingBalancesScreenTitle: String get() = when (language) {
+        AppLanguage.FR -> "Soldes de départ"
+        AppLanguage.EN -> "Starting balances"
+        AppLanguage.SW -> "Salio la kuanzia"
+    }
+    val startingBalancesScreenSubtitle: String get() = when (language) {
+        AppLanguage.FR -> "Optionnel · Indiquez l'argent actuellement disponible en espèces ou Mobile Money."
+        AppLanguage.EN -> "Optional · Enter the money currently available in cash or Mobile Money."
+        AppLanguage.SW -> "Hiari · Weka pesa iliyopo sasa kwa taslimu au Pesa ya Simu."
+    }
+    val reminderScreenTitle: String get() = when (language) {
+        AppLanguage.FR -> "Pointage du soir"
+        AppLanguage.EN -> "Evening check-in"
+        AppLanguage.SW -> "Ukaguzi wa jioni"
+    }
+    val reminderScreenSubtitle: String get() = when (language) {
+        AppLanguage.FR -> "Un rappel discret chaque soir à 20h00 pour noter votre journée en quelques secondes."
+        AppLanguage.EN -> "A discreet daily 8:00 PM reminder to log your day in seconds."
+        AppLanguage.SW -> "Kikumbusho tulivu saa 2:00 usiku kurekodi siku yako kwa sekunde chache."
+    }
+    val moreOptionsLabel: String get() = when (language) {
+        AppLanguage.FR -> "Options"
+        AppLanguage.EN -> "Options"
+        AppLanguage.SW -> "Chaguo"
     }
 
     fun localizedWalletName(wallet: WalletAccount): String {
@@ -525,8 +585,8 @@ fun stringsFor(language: AppLanguage): PlozaStrings = when (language) {
         yesterdayWord = "Hier",
         tomorrowWord = "Demain",
         skipTutorial = "Passer",
-        startSetup = "Configurer le code PIN",
-        onboardingSubtitle = "Your money. Your wisdom. · 100 % déclaratif · Hors-ligne",
+        startSetup = "Commencer",
+        onboardingSubtitle = "Your money. Your wisdom.",
         slide1Title = "Solde libre : USD & FC séparés",
         slide1Desc = "L'argent sans but réservé, suivi en USD et en FC séparément, sans jamais les additionner.",
         slide2Title = "Coffres à rythme",
@@ -566,7 +626,7 @@ fun stringsFor(language: AppLanguage): PlozaStrings = when (language) {
         eveningCheckinDone = "Confirmé · Rien dépensé",
         eveningCheckinPending = "Pointage en attente",
         ledgerHistoryTitle = "Journal des écritures",
-        ledgerHistorySubtitle = "Filtrable par source, catégorie et période · RG09",
+        ledgerHistorySubtitle = "Filtrable par source, catégorie et période",
         newExpenseTitle = "Nouvelle dépense",
         editExpenseTitle = "Modifier la dépense",
         newIncomeTitle = "Nouveau revenu",
@@ -617,16 +677,16 @@ fun stringsFor(language: AppLanguage): PlozaStrings = when (language) {
         planExpenseBtn = "Planifier",
         toPlanUsd = "À prévoir USD",
         toPlanFc = "À prévoir FC",
-        zeroImpactNote = "Rappels uniquement : aucun impact sur les soldes avant confirmation (RG10).",
+        zeroImpactNote = "Rappels uniquement : aucun impact sur les soldes avant confirmation.",
         postponeBtn = "Reporter",
         detectiveTitle = "Réconciliation Détective",
-        detectiveSubtitle = "Contrôle séparé USD / FC · Zéro effacement silencieux",
+        detectiveSubtitle = "Contrôle séparé USD / FC",
         realAmountInHand = "Montant réel constaté",
         theoreticalBalanceLabel = "Solde théorique",
         discrepancyAligned = "Écart : 0 · Comptes alignés.",
         discrepancyDetected = "Écart constaté",
         discrepancyNeutralHint = "Des dépenses n'ont peut-être pas été déclarées, ou de l'argent est parti sans trace.",
-        resolve4PathsTitle = "Résoudre l'écart — 4 voies (RG11)",
+        resolve4PathsTitle = "Résoudre l'écart",
         reportsTitle = "Rapports",
         expensesKpi = "Dépenses",
         incomeKpi = "Revenus",
@@ -678,8 +738,8 @@ fun stringsFor(language: AppLanguage): PlozaStrings = when (language) {
         yesterdayWord = "Yesterday",
         tomorrowWord = "Tomorrow",
         skipTutorial = "Skip",
-        startSetup = "Set up PIN code",
-        onboardingSubtitle = "Your money. Your wisdom. · 100% declarative · Offline",
+        startSetup = "Get started",
+        onboardingSubtitle = "Your money. Your wisdom.",
         slide1Title = "Free balance: USD & FC separated",
         slide1Desc = "Unassigned money tracked in USD and FC separately, never added together.",
         slide2Title = "Rhythm savings vaults",
@@ -719,7 +779,7 @@ fun stringsFor(language: AppLanguage): PlozaStrings = when (language) {
         eveningCheckinDone = "Confirmed · Zero spent",
         eveningCheckinPending = "Check-in pending",
         ledgerHistoryTitle = "Ledger journal",
-        ledgerHistorySubtitle = "Filterable by source, category & period · RG09",
+        ledgerHistorySubtitle = "Filterable by source, category & period",
         newExpenseTitle = "New expense",
         editExpenseTitle = "Edit expense",
         newIncomeTitle = "New income",
@@ -770,16 +830,16 @@ fun stringsFor(language: AppLanguage): PlozaStrings = when (language) {
         planExpenseBtn = "Schedule",
         toPlanUsd = "Planned USD",
         toPlanFc = "Planned FC",
-        zeroImpactNote = "Reminders only: zero impact on balances until confirmed (RG10).",
+        zeroImpactNote = "Reminders only: zero impact on balances until confirmed.",
         postponeBtn = "Postpone",
         detectiveTitle = "Detective Reconciliation",
-        detectiveSubtitle = "Separate USD / FC check · Zero silent erasure",
+        detectiveSubtitle = "Separate USD / FC check",
         realAmountInHand = "Actual cash / balance counted",
         theoreticalBalanceLabel = "Theoretical balance",
         discrepancyAligned = "Discrepancy: 0 · Balances match.",
         discrepancyDetected = "Discrepancy found",
         discrepancyNeutralHint = "Some expenses may not have been logged, or money left untracked.",
-        resolve4PathsTitle = "Resolve discrepancy — 4 paths (RG11)",
+        resolve4PathsTitle = "Resolve discrepancy",
         reportsTitle = "Reports",
         expensesKpi = "Expenses",
         incomeKpi = "Income",
@@ -831,8 +891,8 @@ fun stringsFor(language: AppLanguage): PlozaStrings = when (language) {
         yesterdayWord = "Jana",
         tomorrowWord = "Kesho",
         skipTutorial = "Ruka",
-        startSetup = "Weka nambari ya PIN",
-        onboardingSubtitle = "Your money. Your wisdom. · 100% ya hiari · Nje ya mtandao",
+        startSetup = "Anza",
+        onboardingSubtitle = "Your money. Your wisdom.",
         slide1Title = "Salio huru: USD na FC tofauti",
         slide1Desc = "Pesa isiyotengwa inafuatiliwa kwa USD na FC tofauti, bila kuchanganywa kamwe.",
         slide2Title = "Hazina zenye mdundo",
@@ -872,7 +932,7 @@ fun stringsFor(language: AppLanguage): PlozaStrings = when (language) {
         eveningCheckinDone = "Imethibitishwa · Hakuna matumizi",
         eveningCheckinPending = "Ukaguzi unasubiri",
         ledgerHistoryTitle = "Daftari la kumbukumbu",
-        ledgerHistorySubtitle = "Chuja kwa chanzo, kundi na muda · RG09",
+        ledgerHistorySubtitle = "Chuja kwa chanzo, kundi na muda",
         newExpenseTitle = "Matumizi mapya",
         editExpenseTitle = "Hariri matumizi",
         newIncomeTitle = "Mapato mapya",
@@ -923,16 +983,16 @@ fun stringsFor(language: AppLanguage): PlozaStrings = when (language) {
         planExpenseBtn = "Panga",
         toPlanUsd = "Za kupanga USD",
         toPlanFc = "Za kupanga FC",
-        zeroImpactNote = "Vikumbusho pekee: haiathiri salio kabla ya kuthibitishwa (RG10).",
+        zeroImpactNote = "Vikumbusho pekee: haiathiri salio kabla ya kuthibitishwa.",
         postponeBtn = "Ahirisha",
         detectiveTitle = "Ukaguzi wa Mpelelezi",
-        detectiveSubtitle = "Kagua USD / FC tofauti · Hakuna kufuta kimya",
+        detectiveSubtitle = "Kagua USD / FC tofauti",
         realAmountInHand = "Kiasi halisi mkononi",
         theoreticalBalanceLabel = "Salio la daftari",
         discrepancyAligned = "Tofauti: 0 · Hesabu zinalingana.",
         discrepancyDetected = "Tofauti imepatikana",
         discrepancyNeutralHint = "Huenda matumizi hayakuandikwa, au pesa ilitoka bila kumbukumbu.",
-        resolve4PathsTitle = "Tatua tofauti — Njia 4 (RG11)",
+        resolve4PathsTitle = "Tatua tofauti",
         reportsTitle = "Ripoti",
         expensesKpi = "Matumizi",
         incomeKpi = "Mapato",

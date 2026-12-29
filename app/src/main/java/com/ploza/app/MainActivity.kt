@@ -29,7 +29,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         repository = PlozaRepository.getInstance(applicationContext)
         ReminderReceiver.ensureChannel(applicationContext)
-        openRouteState.value = intent?.getStringExtra(ReminderReceiver.EXTRA_OPEN_ROUTE)
+        openRouteState.value = resolveOpenRoute(intent)
         requestNotificationPermissionIfNeeded()
 
         setContent {
@@ -44,7 +44,18 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        openRouteState.value = intent.getStringExtra(ReminderReceiver.EXTRA_OPEN_ROUTE)
+        openRouteState.value = resolveOpenRoute(intent)
+    }
+
+    private fun resolveOpenRoute(intent: Intent?): String? {
+        val explicit = intent?.getStringExtra(ReminderReceiver.EXTRA_OPEN_ROUTE)
+        if (!explicit.isNullOrBlank()) return explicit
+        return when (intent?.action) {
+            "com.ploza.app.SHORTCUT_EXPENSE" -> ReminderReceiver.ROUTE_EXPENSE
+            "com.ploza.app.SHORTCUT_INCOME" -> "income"
+            "com.ploza.app.SHORTCUT_DETECTIVE" -> ReminderReceiver.ROUTE_DETECTIVE
+            else -> null
+        }
     }
 
     override fun onStart() {

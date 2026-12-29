@@ -80,7 +80,9 @@ fun WalletsAndTransferScreen(
     initialCurrency: Currency = Currency.FC,
     onBack: () -> Unit,
     onCreateWallet: (String, Currency, WalletKind) -> ValidationResult,
+    onDeleteWallet: (String) -> ValidationResult = { ValidationResult.ok() },
     onTransferBetweenWallets: (String, String, Long, String) -> ValidationResult,
+    onExchangeCurrency: (String, String, Long, Long, String) -> ValidationResult = { _, _, _, _, _ -> ValidationResult.ok() },
     onFreeBalanceAction: (Currency, Long, Boolean, String, String?) -> ValidationResult
 ) {
     val c = PlozaTheme.colors
@@ -94,8 +96,22 @@ fun WalletsAndTransferScreen(
     var transferMotif by remember { mutableStateOf("") }
     var transferError by remember { mutableStateOf<String?>(null) }
 
+    // État Change USD <-> FC
+    var exFromCurrency by remember { mutableStateOf(Currency.USD) }
+    val exToCurrency = if (exFromCurrency == Currency.USD) Currency.FC else Currency.USD
+    val exFromWallets = if (exFromCurrency == Currency.USD) state.usdSummary.walletBalances else state.fcSummary.walletBalances
+    val exToWallets = if (exToCurrency == Currency.USD) state.usdSummary.walletBalances else state.fcSummary.walletBalances
+    var exFromWalletId by remember(exFromWallets) { mutableStateOf(exFromWallets.firstOrNull()?.wallet?.id) }
+    var exToWalletId by remember(exToWallets) { mutableStateOf(exToWallets.firstOrNull()?.wallet?.id) }
+    var exFromAmountText by remember { mutableStateOf("") }
+    var exToAmountText by remember { mutableStateOf("") }
+    var exMotif by remember { mutableStateOf("") }
+    var exError by remember { mutableStateOf<String?>(null) }
+
     var showCreateDialog by remember { mutableStateOf(false) }
     var adjustWalletDialog by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var deleteWalletTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var walletDeleteError by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = Modifier
@@ -104,7 +120,7 @@ fun WalletsAndTransferScreen(
     ) {
         PlozaTopBar(
             title = strings.walletsTitle,
-            subtitle = "Espèces · Mobile Money · Banque (RG01)",
+            subtitle = "Espèces · Mobile Money · Banque",
             onBack = onBack,
             trailing = {
                 CurrencySwitch(
@@ -175,20 +191,139 @@ fun WalletsAndTransferScreen(
                         )
                     }
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { adjustWalletDialog = wb.wallet.id to true }) {
-                            Text("+ Ajouter fonds", color = c.accentPrimary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = { adjustWalletDialog = wb.wallet.id to true }) {
+                                Text("+ Ajouter fonds", color = c.accentPrimary)
+                            }
+                            TextButton(onClick = { adjustWalletDialog = wb.wallet.id to false }) {
+                                Text("− Retirer fonds", color = c.textSecondary)
+                            }
                         }
-                        TextButton(onClick = { adjustWalletDialog = wb.wallet.id to false }) {
-                            Text("− Retirer fonds", color = c.textSecondary)
+                        if (!wb.wallet.isDefault) {
+                            IconButton(
+                                onClick = {
+                                    walletDeleteError = null
+                                    deleteWalletTarget = wb.wallet.id to strings.localizedWalletName(wb.wallet)
+                                }
+                            ) {
+                                Icon(PlozaIconCatalog.Delete, strings.delete, tint = c.error, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                 }
             }
 
+            InlineValidationBanner(walletDeleteError)
+
+            // V3.1 — Opération réelle de Change de devises (USD ↔ FC) sans fausser dépenses/revenus
+            PlozaCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(PlozaIconCatalog.Arbitrage, null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Change de devises (USD ↔ FC)", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Convertissez votre argent en main ou Mobile Money (ex. 100 USD → 285 000 FC) sans fausser vos dépenses ni revenus.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = c.textSecondary
+                )
+                Spacer(Modifier.height(10.dp))
+                SegmentedPillRow(
+                    items = listOf(Currency.USD, Currency.FC),
+                    selected = exFromCurrency,
+                    label = { if (it == Currency.USD) "USD → FC" else "FC → USD" },
+                    onSelect = {
+                        exFromCurrency = it
+                        exError = null
+                    }
+                )
+                Spacer(Modifier.height(10.dp))
+                Text("Sorti depuis (${exFromCurrency.code}) :", style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
+                Spacer(Modifier.height(4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    exFromWallets.forEach { wb ->
+                        StatusChip(
+                            text = "${strings.localizedWalletName(wb.wallet)} (${MoneyFormatter.formatBare(wb.balanceMinor)})",
+                            tone = if (exFromWalletId == wb.wallet.id) StatusTone.ACCENT else StatusTone.NEUTRAL,
+                            onClick = { exFromWalletId = wb.wallet.id }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = exFromAmountText,
+                    onValueChange = { exFromAmountText = it; exError = null },
+                    label = { Text("Montant sorti (${exFromCurrency.code})") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(10.dp))
+                Text("Reçu dans (${exToCurrency.code}) :", style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
+                Spacer(Modifier.height(4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    exToWallets.forEach { wb ->
+                        StatusChip(
+                            text = strings.localizedWalletName(wb.wallet),
+                            tone = if (exToWalletId == wb.wallet.id) StatusTone.ACCENT else StatusTone.NEUTRAL,
+                            onClick = { exToWalletId = wb.wallet.id }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = exToAmountText,
+                    onValueChange = { exToAmountText = it; exError = null },
+                    label = { Text("Montant réellement reçu (${exToCurrency.code})") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = exMotif,
+                    onValueChange = { exMotif = it },
+                    label = { Text(strings.motifOptional) },
+                    placeholder = { Text("Ex. Cambiste, Bureau de change...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                InlineValidationBanner(exError)
+                PlozaPrimaryButton(
+                    text = "Valider le change (${exFromCurrency.code} → ${exToCurrency.code})",
+                    icon = PlozaIconCatalog.Arbitrage,
+                    onClick = {
+                        val sId = exFromWalletId
+                        val dId = exToWalletId
+                        val sAmt = MoneyFormatter.parseToMinor(exFromAmountText) ?: 0L
+                        val dAmt = MoneyFormatter.parseToMinor(exToAmountText) ?: 0L
+                        if (sId == null || dId == null) {
+                            exError = "Sélectionnez les portefeuilles source et destination."
+                        } else {
+                            val res = onExchangeCurrency(sId, dId, sAmt, dAmt, exMotif)
+                            if (res.isValid) {
+                                exFromAmountText = ""
+                                exToAmountText = ""
+                                exMotif = ""
+                                exError = null
+                            } else {
+                                exError = res.errorMessage
+                            }
+                        }
+                    }
+                )
+            }
+
             // Transfert interne entre portefeuilles (0 impact dépenses/revenus)
             if (wallets.size >= 2) {
-                PlozaCard(borderColor = c.accentPrimary) {
+                PlozaCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(PlozaIconCatalog.SwapVaults, null, tint = c.accentPrimary, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
@@ -332,6 +467,30 @@ fun WalletsAndTransferScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showCreateDialog = false }) { Text(strings.cancel) }
+            }
+        )
+    }
+
+    deleteWalletTarget?.let { (wId, wName) ->
+        AlertDialog(
+            onDismissRequest = { deleteWalletTarget = null },
+            title = { Text("Supprimer « $wName » ?") },
+            text = {
+                Text(
+                    "Ce portefeuille personnalisé sera définitivement retiré de votre liste.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = c.textSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val res = onDeleteWallet(wId)
+                    deleteWalletTarget = null
+                    walletDeleteError = if (res.isValid) null else res.errorMessage
+                }) { Text(strings.delete, color = c.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteWalletTarget = null }) { Text(strings.cancel) }
             }
         )
     }
@@ -617,13 +776,15 @@ fun DebtsAndLoansScreen(
         walletId: String?,
         impactBalanceNow: Boolean
     ) -> ValidationResult,
-    onRecordRepayment: (debtId: String, amountMinor: Long, walletId: String?) -> ValidationResult
+    onRecordRepayment: (debtId: String, amountMinor: Long, walletId: String?) -> ValidationResult,
+    onDeleteDebt: (String) -> Unit = {}
 ) {
     val c = PlozaTheme.colors
     var currency by remember { mutableStateOf(Currency.FC) }
     var showSettled by remember { mutableStateOf(false) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var repayTarget by remember { mutableStateOf<DebtRecord?>(null) }
+    var deleteDebtTarget by remember { mutableStateOf<DebtRecord?>(null) }
 
     val currencyDebts = state.debts.filter { it.currency == currency }
     val openDebts = currencyDebts.filter { it.status == DebtStatus.OPEN }
@@ -639,7 +800,7 @@ fun DebtsAndLoansScreen(
     ) {
         PlozaTopBar(
             title = strings.debtsTitle,
-            subtitle = "${strings.owedToMeLabel} · ${strings.owedByMeLabel} (RG01)",
+            subtitle = "${strings.owedToMeLabel} · ${strings.owedByMeLabel}",
             onBack = onBack,
             trailing = {
                 CurrencySwitch(selected = currency, onSelect = { currency = it })
@@ -717,18 +878,23 @@ fun DebtsAndLoansScreen(
                                 Text(debt.personName, style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
                                 Text(debt.motif, style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
                             }
-                            StatusChip(
-                                text = when {
-                                    debt.status == DebtStatus.SETTLED -> "Soldé"
-                                    isLent -> strings.owedToMeLabel
-                                    else -> strings.owedByMeLabel
-                                },
-                                tone = when {
-                                    debt.status == DebtStatus.SETTLED -> StatusTone.NEUTRAL
-                                    isLent -> StatusTone.SUCCESS
-                                    else -> StatusTone.WARNING
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                StatusChip(
+                                    text = when {
+                                        debt.status == DebtStatus.SETTLED -> "Soldé"
+                                        isLent -> strings.owedToMeLabel
+                                        else -> strings.owedByMeLabel
+                                    },
+                                    tone = when {
+                                        debt.status == DebtStatus.SETTLED -> StatusTone.NEUTRAL
+                                        isLent -> StatusTone.SUCCESS
+                                        else -> StatusTone.WARNING
+                                    }
+                                )
+                                IconButton(onClick = { deleteDebtTarget = debt }) {
+                                    Icon(PlozaIconCatalog.Delete, strings.delete, tint = c.error, modifier = Modifier.size(18.dp))
                                 }
-                            )
+                            }
                         }
                         Spacer(Modifier.height(8.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -766,6 +932,29 @@ fun DebtsAndLoansScreen(
             }
             Spacer(Modifier.height(16.dp))
         }
+    }
+
+    deleteDebtTarget?.let { d ->
+        AlertDialog(
+            onDismissRequest = { deleteDebtTarget = null },
+            title = { Text("Supprimer ce dossier ?") },
+            text = {
+                Text(
+                    "Le suivi « ${d.personName} » sera retiré de la liste (les mouvements déjà comptabilisés dans votre journal restent intacts).",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = c.textSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDeleteDebt(d.id)
+                    deleteDebtTarget = null
+                }) { Text(strings.delete, color = c.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteDebtTarget = null }) { Text(strings.cancel) }
+            }
+        )
     }
 
     if (showCreateDialog) {

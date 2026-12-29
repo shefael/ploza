@@ -1,6 +1,8 @@
 package com.ploza.app.ui
 
+import android.app.Activity
 import android.app.Application
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -232,6 +234,7 @@ fun PlozaApp(
         if (initialOpenRoute == null || !state.onboardingDone || !state.isUnlocked) return@LaunchedEffect
         when (initialOpenRoute) {
             ReminderReceiver.ROUTE_EXPENSE -> overlayStack.add(OverlayRoute.ExpenseEntry())
+            "income" -> overlayStack.add(OverlayRoute.IncomeEntry())
             ReminderReceiver.ROUTE_PLANNING -> activeTab = PlozaTab.PLANNING
             ReminderReceiver.ROUTE_VAULTS -> activeTab = PlozaTab.VAULTS
             ReminderReceiver.ROUTE_DETECTIVE -> overlayStack.add(OverlayRoute.Detective)
@@ -244,6 +247,15 @@ fun PlozaApp(
         val msg = state.statusBannerMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
         repository.clearBanner()
+    }
+
+    LaunchedEffect(state.screenPrivacyEnabled, context) {
+        val window = (context as? Activity)?.window ?: return@LaunchedEffect
+        if (state.screenPrivacyEnabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
     }
 
     PlozaTheme(themeMode = state.themeMode) {
@@ -299,7 +311,9 @@ fun PlozaApp(
                         strings = strings,
                         biometricEnabled = state.biometricEnabled,
                         onVerifyPin = repository::unlockWithPin,
-                        onBiometricUnlocked = repository::unlockWithBiometricSuccess
+                        onBiometricUnlocked = repository::unlockWithBiometricSuccess,
+                        onRecoverPinWithCode = repository::resetPinWithRecoveryCode,
+                        onFactoryReset = repository::factoryResetAllData
                     )
                 }
 
@@ -383,7 +397,7 @@ fun PlozaApp(
                                 initialAmountMinor = top.initialAmountMinor,
                                 editingEntry = editingEntry,
                                 onClose = { overlayStack.removeAt(overlayStack.lastIndex) },
-                                onSubmitIncome = { amt, cur, motif, srcId, srcName, vId, date, wId, tags ->
+                                onSubmitIncome = { amt, cur, motif, srcId, srcName, vId, date, wId, tags, voice ->
                                     repository.addIncome(
                                         amountMinor = amt,
                                         currency = cur,
@@ -393,10 +407,11 @@ fun PlozaApp(
                                         destinationVaultId = vId,
                                         dateEpochDay = date,
                                         walletId = wId,
-                                        tags = tags
+                                        tags = tags,
+                                        voiceMemoPath = voice
                                     )
                                 },
-                                onModifyIncome = { orig, amt, cur, srcId, srcName, motif, vId, date, wId, tags ->
+                                onModifyIncome = { orig, amt, cur, srcId, srcName, motif, vId, date, wId, tags, voice ->
                                     repository.modifyRecentEntry(
                                         original = orig,
                                         newAmountMinor = amt,
@@ -408,7 +423,8 @@ fun PlozaApp(
                                         newNote = orig.note,
                                         newDateEpochDay = date,
                                         newWalletId = wId,
-                                        newTags = tags
+                                        newTags = tags,
+                                        newVoiceMemoPath = voice
                                     )
                                 },
                                 onCreateSource = { name, iconKey ->
@@ -423,7 +439,9 @@ fun PlozaApp(
                                 initialCurrency = top.initialCurrency,
                                 onBack = { overlayStack.removeAt(overlayStack.lastIndex) },
                                 onCreateWallet = { name, cur, kind -> repository.createWallet(name, cur, kind) },
+                                onDeleteWallet = repository::deleteWallet,
                                 onTransferBetweenWallets = repository::transferBetweenWallets,
+                                onExchangeCurrency = repository::exchangeCurrency,
                                 onFreeBalanceAction = repository::recordFreeBalanceAction
                             )
                         }
@@ -443,7 +461,8 @@ fun PlozaApp(
                                 todayEpochDay = today,
                                 onBack = { overlayStack.removeAt(overlayStack.lastIndex) },
                                 onCreateDebt = repository::createDebt,
-                                onRecordRepayment = repository::recordDebtRepayment
+                                onRecordRepayment = repository::recordDebtRepayment,
+                                onDeleteDebt = repository::deleteDebt
                             )
                         }
                         OverlayRoute.VaultCreate -> {
@@ -472,8 +491,11 @@ fun PlozaApp(
                                     onWithdraw = { amt, toFree, m -> repository.withdrawFromVault(vault, amt, toFree, m) },
                                     onTransferToVault = { dest, amt, m -> repository.transferBetweenVaults(vault, dest, amt, m) },
                                     onReverseEntry = repository::reverseEntry,
-                                    onUpdateVault = { name, target, dead, r -> repository.updateVault(vault, name, target, dead, r) },
-                                    onSetArchived = { archived -> repository.setVaultArchived(vault, archived) }
+                                    onUpdateVault = { name, target, dead, r, rule ->
+                                        repository.updateVault(vault, name, target, dead, r, rule)
+                                    },
+                                    onSetArchived = { archived -> repository.setVaultArchived(vault, archived) },
+                                    onDeleteVault = { transferToFree -> repository.deleteVault(vault, transferToFree) }
                                 )
                             }
                         }
@@ -545,7 +567,9 @@ fun PlozaApp(
                                         else -> Unit
                                     }
                                 },
-                                onReverseEntry = repository::reverseEntry
+                                onReverseEntry = repository::reverseEntry,
+                                onDeleteCleanedEntry = repository::deleteCleanedHistoryEntry,
+                                onPurgeOldHistory = repository::purgeHistoryBefore
                             )
                         }
                         OverlayRoute.Settings -> {
@@ -560,6 +584,7 @@ fun PlozaApp(
                                 onAutoLockMinutesChange = repository::setAutoLockMinutes,
                                 onChangePin = repository::changePin,
                                 onBiometricChange = repository::setBiometricEnabled,
+                                onScreenPrivacyChange = repository::setScreenPrivacyEnabled,
                                 onAdConsentChange = repository::setAdConsentGranted,
                                 onExportBackupBytes = repository::exportEncryptedBackupBytes,
                                 onImportBackupBytes = repository::importEncryptedBackupBytes,
@@ -631,6 +656,7 @@ fun PlozaApp(
                                     onOpenPlanning = { activeTab = PlozaTab.PLANNING },
                                     onOpenHistory = { overlayStack.add(OverlayRoute.LedgerHistory()) },
                                     onZeroSpendToday = { repository.recordZeroSpendToday() },
+                                    onToggleAmountsMasked = { repository.setAmountsMasked(!state.amountsMasked) },
                                     onDeclareStartingMoney = repository::declareStartingBalances,
                                     onFreeBalanceAction = repository::recordFreeBalanceAction
                                 )
@@ -661,7 +687,8 @@ fun PlozaApp(
                                         )
                                     },
                                     onPostpone = repository::postponePlannedExpense,
-                                    onCancel = repository::cancelPlannedExpense
+                                    onCancel = repository::cancelPlannedExpense,
+                                    onDeletePlanned = repository::deletePlannedExpense
                                 )
                                 PlozaTab.REPORTS -> ReportsAnalyticsScreen(
                                     state = state,
@@ -731,7 +758,7 @@ private fun UnifiedEntryQuickMenuDialog(
     val actions = listOf(
         Triple(PlozaIconCatalog.RemoveCircle, strings.newExpenseTitle, onExpense),
         Triple(PlozaIconCatalog.AddCircle, strings.newIncomeTitle, onIncome),
-        Triple(PlozaIconCatalog.SwapVaults, strings.walletTransferTitle, onWalletTransfer),
+        Triple(PlozaIconCatalog.Arbitrage, "Change USD ↔ FC / Transfert", onWalletTransfer),
         Triple(PlozaIconCatalog.Budget, strings.budgetsTitle, onBudgets),
         Triple(PlozaIconCatalog.Debt, strings.debtsTitle, onDebts)
     )
@@ -793,7 +820,7 @@ private fun PlozaBottomNav(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(PlozaDimens.BottomNavHeight)
-                .padding(horizontal = 4.dp),
+                .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceAround
         ) {
@@ -802,23 +829,34 @@ private fun PlozaBottomNav(
                 Column(
                     modifier = Modifier
                         .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable { onSelectTab(tab) }
-                        .padding(vertical = 8.dp),
+                        .padding(vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = label,
-                        tint = if (active) c.accentPrimary else c.textSecondary,
-                        modifier = Modifier.size(23.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                if (active) c.subtleSurface else androidx.compose.ui.graphics.Color.Transparent
+                            )
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = label,
+                            tint = if (active) c.textPrimary else c.textSecondary,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
                     Spacer(Modifier.height(3.dp))
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
                         ),
-                        color = if (active) c.accentPrimary else c.textSecondary,
+                        color = if (active) c.textPrimary else c.textSecondary,
                         maxLines = 1
                     )
                 }

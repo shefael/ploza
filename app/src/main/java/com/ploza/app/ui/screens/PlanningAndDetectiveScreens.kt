@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -32,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,6 +50,7 @@ import com.ploza.app.data.LocalMediaManager
 import com.ploza.app.data.PlozaAppState
 import com.ploza.app.data.VoiceMemoPlayer
 import com.ploza.app.domain.Currency
+import com.ploza.app.domain.DurationUnit
 import com.ploza.app.domain.EntryType
 import com.ploza.app.domain.ItemKind
 import com.ploza.app.domain.LedgerEntry
@@ -54,10 +58,14 @@ import com.ploza.app.domain.MoneyFormatter
 import com.ploza.app.domain.PlannedExpense
 import com.ploza.app.domain.PlannedStatus
 import com.ploza.app.domain.PlozaLedgerEngine
+import com.ploza.app.domain.PlozaScheduleEngine
 import com.ploza.app.domain.PlozaStrings
 import com.ploza.app.domain.Recurrence
 import com.ploza.app.domain.ResolutionPath
+import com.ploza.app.domain.ScheduleFrequency
+import com.ploza.app.domain.ScheduleRule
 import com.ploza.app.domain.ValidationResult
+import com.ploza.app.ui.components.AudioMemoPlayerBar
 import com.ploza.app.ui.components.CurrencySwitch
 import com.ploza.app.ui.components.EmptyStateCard
 import com.ploza.app.ui.components.InlineValidationBanner
@@ -90,15 +98,18 @@ fun PlanningUpcomingScreen(
         categoryId: String?,
         categoryName: String,
         recurrence: Recurrence,
-        linkedVaultId: String?
+        linkedVaultId: String?,
+        scheduleRule: ScheduleRule?
     ) -> ValidationResult,
     onConfirm: (PlannedExpense) -> ValidationResult,
     onNeedArbitrageForPlanned: (PlannedExpense) -> Unit,
     onPostpone: (PlannedExpense, Long) -> Unit,
-    onCancel: (PlannedExpense) -> Unit
+    onCancel: (PlannedExpense) -> Unit,
+    onDeletePlanned: (PlannedExpense) -> Unit = {}
 ) {
     val c = PlozaTheme.colors
     var showCreateDialog by remember { mutableStateOf(false) }
+    var deletePlannedTarget by remember { mutableStateOf<PlannedExpense?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
 
     val pending = state.plannedExpenses.filter { it.status == PlannedStatus.PENDING }
@@ -151,7 +162,7 @@ fun PlanningUpcomingScreen(
         InlineValidationBanner(actionError)
 
         dueToday.forEach { item ->
-            PlozaCard(borderColor = c.accentPrimary) {
+            PlozaCard(borderColor = c.borderStrong) {
                 StatusChip("${strings.todayWord} · 09h00", StatusTone.ACCENT, PlozaIconCatalog.Schedule)
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -242,8 +253,16 @@ fun PlanningUpcomingScreen(
                                 style = MaterialTheme.typography.titleMedium,
                                 color = c.textPrimary
                             )
-                            TextButton(onClick = { onCancel(item) }) {
-                                Text(strings.cancel, style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
+                            Row {
+                                TextButton(onClick = { onCancel(item) }) {
+                                    Text(strings.cancel, style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
+                                }
+                                IconButton(
+                                    onClick = { deletePlannedTarget = item },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(PlozaIconCatalog.Delete, strings.delete, tint = c.error, modifier = Modifier.size(17.dp))
+                                }
                             }
                         }
                     }
@@ -254,16 +273,26 @@ fun PlanningUpcomingScreen(
 
         if (cancelledOrConfirmed.isNotEmpty()) {
             PlozaCard(backgroundColor = c.subtleSurface) {
-                Text("Traçabilité récente (F07)", style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
+                Text("Historique récent", style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
                 Spacer(Modifier.height(6.dp))
                 cancelledOrConfirmed.forEach { item ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(item.label, style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(item.label, style = MaterialTheme.typography.bodyMedium, color = c.textSecondary, modifier = Modifier.weight(1f))
                         Text(
                             "${MoneyFormatter.format(item.amountMinor, item.currency)} · ${if (item.status == PlannedStatus.CONFIRMED) "Confirmée" else "Annulée"}",
                             style = MaterialTheme.typography.labelMedium,
                             color = if (item.status == PlannedStatus.CONFIRMED) c.success else c.textSecondary
                         )
+                        IconButton(
+                            onClick = { deletePlannedTarget = item },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(PlozaIconCatalog.Delete, strings.delete, tint = c.textSecondary, modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             }
@@ -272,13 +301,39 @@ fun PlanningUpcomingScreen(
         Spacer(Modifier.height(12.dp))
     }
 
+    deletePlannedTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deletePlannedTarget = null },
+            title = { Text("Supprimer « ${target.label} » ?") },
+            text = {
+                Text(
+                    "Cette dépense planifiée sera définitivement supprimée de la liste.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = c.textSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDeletePlanned(target)
+                    deletePlannedTarget = null
+                }) { Text(strings.delete, color = c.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletePlannedTarget = null }) { Text(strings.cancel) }
+            }
+        )
+    }
+
     if (showCreateDialog) {
         val categories = state.categoriesAndSources.filter { it.kind == ItemKind.EXPENSE_CATEGORY && !it.isHidden }
         var label by remember { mutableStateOf("") }
         var amountStr by remember { mutableStateOf("") }
         var currency by remember { mutableStateOf(Currency.FC) }
+        var horizonUnit by remember { mutableStateOf(DurationUnit.DAYS) }
         var daysStr by remember { mutableStateOf("1") }
         var recurrence by remember { mutableStateOf(Recurrence.ONCE) }
+        var useMonthlyWeekdays by remember { mutableStateOf(false) }
+        val selectedWeekdays = remember { mutableStateListOf<Int>() }
         var selectedCategoryId by remember { mutableStateOf(categories.firstOrNull()?.id) }
         var linkedVaultId by remember { mutableStateOf<String?>(null) }
         var err by remember { mutableStateOf<String?>(null) }
@@ -305,10 +360,16 @@ fun PlanningUpcomingScreen(
                         Spacer(Modifier.width(8.dp))
                         CurrencySwitch(selected = currency, onSelect = { currency = it; linkedVaultId = null })
                     }
+                    SegmentedPillRow(
+                        items = DurationUnit.entries,
+                        selected = horizonUnit,
+                        label = ::durationUnitLabel,
+                        onSelect = { horizonUnit = it }
+                    )
                     OutlinedTextField(
                         value = daysStr,
-                        onValueChange = { daysStr = it.filter(Char::isDigit) },
-                        label = { Text("Échéance (dans combien de jours ?)") },
+                        onValueChange = { daysStr = it.filter(Char::isDigit).take(4) },
+                        label = { Text("Dans combien de ${durationUnitLabel(horizonUnit).lowercase()} ? (≤ 10 ans)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true
                     )
@@ -316,8 +377,42 @@ fun PlanningUpcomingScreen(
                         items = Recurrence.entries,
                         selected = recurrence,
                         label = { strings.recurrenceLabel(it) },
-                        onSelect = { recurrence = it }
+                        onSelect = {
+                            recurrence = it
+                            if (it == Recurrence.ONCE) useMonthlyWeekdays = false
+                        }
                     )
+                    if (recurrence == Recurrence.MONTHLY) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StatusChip(
+                                text = "Date fixe du mois",
+                                tone = if (!useMonthlyWeekdays) StatusTone.ACCENT else StatusTone.NEUTRAL,
+                                onClick = { useMonthlyWeekdays = false }
+                            )
+                            StatusChip(
+                                text = "Jours précis (ex. Samedis)",
+                                tone = if (useMonthlyWeekdays) StatusTone.ACCENT else StatusTone.NEUTRAL,
+                                onClick = {
+                                    useMonthlyWeekdays = true
+                                    if (selectedWeekdays.isEmpty()) selectedWeekdays.add(6)
+                                }
+                            )
+                        }
+                    }
+                    if (recurrence == Recurrence.WEEKLY || (recurrence == Recurrence.MONTHLY && useMonthlyWeekdays)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            (1..7).forEach { dow ->
+                                val active = dow in selectedWeekdays
+                                StatusChip(
+                                    text = dayOfWeekShortLabel(dow),
+                                    tone = if (active) StatusTone.ACCENT else StatusTone.NEUTRAL,
+                                    onClick = {
+                                        if (active) selectedWeekdays.remove(dow) else selectedWeekdays.add(dow)
+                                    }
+                                )
+                            }
+                        }
+                    }
                     Text(strings.categoryMandatory, style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         categories.forEach { cat ->
@@ -364,15 +459,33 @@ fun PlanningUpcomingScreen(
                 TextButton(onClick = {
                     val cat = categories.firstOrNull { it.id == selectedCategoryId } ?: categories.firstOrNull()
                     val catLabel = cat?.let(strings::localizedCatalogName) ?: "Autre"
+                    val dueEpoch = daysStr.toIntOrNull()?.let { amt ->
+                        if (amt == 0) todayEpochDay
+                        else PlozaScheduleEngine.computeDeadlineEpochDay(todayEpochDay, amt, horizonUnit)
+                    } ?: todayEpochDay
+                    val customRule = when {
+                        recurrence == Recurrence.WEEKLY && selectedWeekdays.isNotEmpty() ->
+                            ScheduleRule(
+                                frequency = ScheduleFrequency.WEEKLY_DAYS,
+                                daysOfWeek = selectedWeekdays.toList()
+                            )
+                        recurrence == Recurrence.MONTHLY && useMonthlyWeekdays ->
+                            ScheduleRule(
+                                frequency = ScheduleFrequency.MONTHLY_WEEKDAYS,
+                                daysOfWeek = selectedWeekdays.toList().ifEmpty { listOf(6) }
+                            )
+                        else -> null
+                    }
                     val res = onAddPlanned(
                         label,
                         MoneyFormatter.parseToMinor(amountStr) ?: 0L,
                         currency,
-                        todayEpochDay + (daysStr.toLongOrNull() ?: 0L),
+                        dueEpoch,
                         cat?.id,
                         catLabel,
                         recurrence,
-                        linkedVaultId
+                        linkedVaultId,
+                        customRule
                     )
                     if (res.isValid) showCreateDialog = false else err = res.errorMessage
                 }) { Text(strings.planExpenseBtn) }
@@ -586,16 +699,21 @@ fun LedgerHistoryScreen(
     initialCurrency: Currency = Currency.FC,
     onBack: () -> Unit,
     onEditEntry: (LedgerEntry) -> Unit,
-    onReverseEntry: (LedgerEntry) -> ValidationResult
+    onReverseEntry: (LedgerEntry) -> ValidationResult,
+    onDeleteCleanedEntry: (LedgerEntry) -> ValidationResult = { ValidationResult.ok() },
+    onPurgeOldHistory: (Long) -> ValidationResult = { ValidationResult.ok() }
 ) {
     val c = PlozaTheme.colors
     var currency by remember { mutableStateOf(initialCurrency) }
+    var searchQuery by remember { mutableStateOf("") }
     var typeFilter by remember { mutableStateOf(HistoryTypeFilter.ALL) }
     var windowFilter by remember { mutableStateOf(HistoryWindowFilter.DAYS_30) }
     var selectedCategoryOrSourceId by remember { mutableStateOf<String?>(null) }
     var selectedTag by remember { mutableStateOf<String?>(null) }
     var previewReceiptPath by remember { mutableStateOf<String?>(null) }
     var playingVoicePath by remember { mutableStateOf<String?>(null) }
+    var showPurgeDialog by remember { mutableStateOf(false) }
+    var deleteEntryTarget by remember { mutableStateOf<LedgerEntry?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val voicePlayer = remember { VoiceMemoPlayer() }
@@ -621,18 +739,33 @@ fun LedgerHistoryScreen(
         state.categoriesAndSources.filter { it.id in ids }
     }
 
+    val cleanQuery = searchQuery.trim().lowercase()
     val filtered = state.entries.filter { entry ->
         if (entry.currency != currency) return@filter false
         val windowDays = windowFilter.days
         if (windowDays != null && entry.dateEpochDay < todayEpochDay - (windowDays - 1L)) return@filter false
         if (selectedCategoryOrSourceId != null && entry.categoryOrSourceId != selectedCategoryOrSourceId) return@filter false
         if (selectedTag != null && selectedTag !in entry.tags) return@filter false
+        if (cleanQuery.isNotEmpty()) {
+            val walletName = entry.walletId?.let { walletMap[it] }?.let(strings::localizedWalletName).orEmpty()
+            val vaultName = entry.vaultId?.let { id -> state.vaults.firstOrNull { it.id == id }?.name }.orEmpty()
+            val haystack = listOfNotNull(
+                entry.motif,
+                entry.note,
+                entry.categoryOrSourceName,
+                walletName,
+                vaultName,
+                entry.tags.joinToString(" "),
+                MoneyFormatter.formatBare(entry.amountMinor)
+            ).joinToString(" ").lowercase()
+            if (!haystack.contains(cleanQuery)) return@filter false
+        }
         when (typeFilter) {
             HistoryTypeFilter.ALL -> true
             HistoryTypeFilter.EXPENSE -> entry.type == EntryType.EXPENSE || entry.type == EntryType.FREE_WITHDRAWAL || entry.type == EntryType.VAULT_WITHDRAWAL_OUT
             HistoryTypeFilter.INCOME -> entry.type == EntryType.INCOME || entry.type == EntryType.FREE_DEPOSIT || entry.type == EntryType.INITIAL_BALANCE
             HistoryTypeFilter.VAULT -> entry.vaultId != null
-            HistoryTypeFilter.ADJUSTMENT -> entry.type == EntryType.RECONCILIATION_ADJUSTMENT || entry.type == EntryType.REVERSAL || entry.type == EntryType.WALLET_TRANSFER
+            HistoryTypeFilter.ADJUSTMENT -> entry.type == EntryType.RECONCILIATION_ADJUSTMENT || entry.type == EntryType.REVERSAL || entry.type == EntryType.WALLET_TRANSFER || entry.type == EntryType.CURRENCY_EXCHANGE
         }
     }
 
@@ -644,110 +777,133 @@ fun LedgerHistoryScreen(
         PlozaTopBar(
             title = strings.ledgerHistoryTitle,
             subtitle = strings.ledgerHistorySubtitle,
-            onBack = onBack
+            onBack = onBack,
+            trailing = {
+                IconButton(onClick = { showPurgeDialog = true }) {
+                    Icon(PlozaIconCatalog.Delete, "Nettoyer l'historique ancien", tint = c.textSecondary)
+                }
+            }
         )
 
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
+                .fillMaxWidth()
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                CurrencySwitch(
-                    selected = currency,
-                    onSelect = {
-                        currency = it
-                        selectedCategoryOrSourceId = null
-                        errorMsg = null
-                    }
-                )
-                SegmentedPillRow(
-                    items = HistoryWindowFilter.entries,
-                    selected = windowFilter,
-                    label = {
-                        when (it) {
-                            HistoryWindowFilter.DAYS_7 -> "7 j"
-                            HistoryWindowFilter.DAYS_30 -> "30 j"
-                            HistoryWindowFilter.ALL -> "Tout"
-                        }
-                    },
-                    onSelect = { windowFilter = it },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            SegmentedPillRow(
-                items = HistoryTypeFilter.entries,
-                selected = typeFilter,
-                label = {
-                    when (it) {
-                        HistoryTypeFilter.ALL -> "Tout"
-                        HistoryTypeFilter.EXPENSE -> strings.expensesKpi
-                        HistoryTypeFilter.INCOME -> strings.incomeKpi
-                        HistoryTypeFilter.VAULT -> strings.vaultsTitle
-                        HistoryTypeFilter.ADJUSTMENT -> "Ajust."
-                    }
-                },
-                onSelect = { typeFilter = it; selectedCategoryOrSourceId = null }
-            )
-
-            if (availableCatalogChips.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StatusChip(
-                        text = "Toutes sources/cat.",
-                        tone = if (selectedCategoryOrSourceId == null) StatusTone.ACCENT else StatusTone.NEUTRAL,
-                        onClick = { selectedCategoryOrSourceId = null }
+            item(key = "filters_header") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Rechercher motif, note, #tag, montant...") },
+                        singleLine = true,
+                        trailingIcon = if (searchQuery.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(PlozaIconCatalog.Close, strings.close, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        } else null,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    availableCatalogChips.forEach { cat ->
-                        StatusChip(
-                            text = strings.localizedCatalogName(cat),
-                            tone = if (selectedCategoryOrSourceId == cat.id) StatusTone.ACCENT else StatusTone.NEUTRAL,
-                            icon = PlozaIconCatalog.resolve(cat.iconKey),
-                            onClick = {
-                                selectedCategoryOrSourceId = if (selectedCategoryOrSourceId == cat.id) null else cat.id
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CurrencySwitch(
+                            selected = currency,
+                            onSelect = {
+                                currency = it
+                                selectedCategoryOrSourceId = null
+                                errorMsg = null
                             }
                         )
-                    }
-                }
-            }
-
-            if (availableTags.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    availableTags.forEach { tag ->
-                        StatusChip(
-                            text = "#$tag",
-                            tone = if (selectedTag == tag) StatusTone.ACCENT else StatusTone.NEUTRAL,
-                            icon = PlozaIconCatalog.Tag,
-                            onClick = { selectedTag = if (selectedTag == tag) null else tag }
+                        SegmentedPillRow(
+                            items = HistoryWindowFilter.entries,
+                            selected = windowFilter,
+                            label = {
+                                when (it) {
+                                    HistoryWindowFilter.DAYS_7 -> "7 j"
+                                    HistoryWindowFilter.DAYS_30 -> "30 j"
+                                    HistoryWindowFilter.ALL -> "Tout"
+                                }
+                            },
+                            onSelect = { windowFilter = it },
+                            modifier = Modifier.weight(1f)
                         )
                     }
+
+                    SegmentedPillRow(
+                        items = HistoryTypeFilter.entries,
+                        selected = typeFilter,
+                        label = {
+                            when (it) {
+                                HistoryTypeFilter.ALL -> "Tout"
+                                HistoryTypeFilter.EXPENSE -> strings.expensesKpi
+                                HistoryTypeFilter.INCOME -> strings.incomeKpi
+                                HistoryTypeFilter.VAULT -> strings.vaultsTitle
+                                HistoryTypeFilter.ADJUSTMENT -> "Ajust."
+                            }
+                        },
+                        onSelect = { typeFilter = it; selectedCategoryOrSourceId = null }
+                    )
+
+                    if (availableCatalogChips.isNotEmpty()) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StatusChip(
+                                text = "Toutes sources/cat.",
+                                tone = if (selectedCategoryOrSourceId == null) StatusTone.ACCENT else StatusTone.NEUTRAL,
+                                onClick = { selectedCategoryOrSourceId = null }
+                            )
+                            availableCatalogChips.forEach { cat ->
+                                StatusChip(
+                                    text = strings.localizedCatalogName(cat),
+                                    tone = if (selectedCategoryOrSourceId == cat.id) StatusTone.ACCENT else StatusTone.NEUTRAL,
+                                    icon = PlozaIconCatalog.resolve(cat.iconKey),
+                                    onClick = {
+                                        selectedCategoryOrSourceId = if (selectedCategoryOrSourceId == cat.id) null else cat.id
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    if (availableTags.isNotEmpty()) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            availableTags.forEach { tag ->
+                                StatusChip(
+                                    text = "#$tag",
+                                    tone = if (selectedTag == tag) StatusTone.ACCENT else StatusTone.NEUTRAL,
+                                    icon = PlozaIconCatalog.Tag,
+                                    onClick = { selectedTag = if (selectedTag == tag) null else tag }
+                                )
+                            }
+                        }
+                    }
+
+                    InlineValidationBanner(errorMsg)
                 }
             }
 
-            InlineValidationBanner(errorMsg)
-
             if (filtered.isEmpty()) {
-                EmptyStateCard(
-                    title = "0 écriture (${currency.code})",
-                    description = strings.ledgerHistorySubtitle,
-                    icon = PlozaIconCatalog.History
-                )
+                item(key = "empty_history") {
+                    EmptyStateCard(
+                        title = "0 écriture (${currency.code})",
+                        description = strings.ledgerHistorySubtitle,
+                        icon = PlozaIconCatalog.History
+                    )
+                }
             } else {
-                PlozaCard {
-                    filtered.take(120).forEach { entry ->
-                        val netDelta = entry.signedFreeDeltaMinor + entry.signedVaultDeltaMinor
-                        val vaultName = entry.vaultId?.let { id -> state.vaults.firstOrNull { it.id == id }?.name }
-                        val walletName = entry.walletId?.let { id -> walletMap[id] }?.let(strings::localizedWalletName)
-                        val catItem = entry.categoryOrSourceId?.let { id -> state.categoriesAndSources.firstOrNull { it.id == id } }
-                        val title = entry.motif ?: catItem?.let(strings::localizedCatalogName) ?: entry.categoryOrSourceName ?: entry.type.name
-                        val editable = PlozaLedgerEngine.canModifyEntry(entry, todayEpochDay)
+                items(filtered, key = { it.id }) { entry ->
+                    val netDelta = entry.signedFreeDeltaMinor + entry.signedVaultDeltaMinor
+                    val vaultName = entry.vaultId?.let { id -> state.vaults.firstOrNull { it.id == id }?.name }
+                    val walletName = entry.walletId?.let { id -> walletMap[id] }?.let(strings::localizedWalletName)
+                    val catItem = entry.categoryOrSourceId?.let { id -> state.categoriesAndSources.firstOrNull { it.id == id } }
+                    val title = entry.motif ?: catItem?.let(strings::localizedCatalogName) ?: entry.categoryOrSourceName ?: entry.type.name
+                    val editable = PlozaLedgerEngine.canModifyEntry(entry, todayEpochDay)
 
+                    PlozaCard {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -788,13 +944,18 @@ fun LedgerHistoryScreen(
                             }
                             if (!entry.voiceMemoPath.isNullOrBlank()) {
                                 val path = entry.voiceMemoPath
-                                val isPlayingThis = playingVoicePath == path
+                                val isExpanded = playingVoicePath == path
                                 IconButton(onClick = {
-                                    voicePlayer.togglePlay(path) { playingVoicePath = null }
-                                    playingVoicePath = voicePlayer.playingPath
+                                    if (isExpanded) {
+                                        voicePlayer.stop()
+                                        playingVoicePath = null
+                                    } else {
+                                        playingVoicePath = path
+                                        voicePlayer.togglePlayPause(path) {}
+                                    }
                                 }) {
                                     Icon(
-                                        if (isPlayingThis) PlozaIconCatalog.Stop else PlozaIconCatalog.Play,
+                                        if (isExpanded) PlozaIconCatalog.Close else PlozaIconCatalog.Play,
                                         strings.voiceMemoLabel,
                                         tint = c.accentPrimary,
                                         modifier = Modifier.size(19.dp)
@@ -811,16 +972,94 @@ fun LedgerHistoryScreen(
                                     val res = onReverseEntry(entry)
                                     errorMsg = if (res.isValid) null else res.errorMessage
                                 }) {
-                                    Icon(PlozaIconCatalog.Undo, "RG09", tint = c.textSecondary, modifier = Modifier.size(19.dp))
+                                    Icon(PlozaIconCatalog.Undo, strings.cancel, tint = c.textSecondary, modifier = Modifier.size(19.dp))
+                                }
+                            } else {
+                                IconButton(onClick = { deleteEntryTarget = entry }) {
+                                    Icon(PlozaIconCatalog.Delete, strings.delete, tint = c.error, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
-                        HorizontalDivider(color = c.borderDefault, thickness = 1.dp)
+
+                        if (!entry.voiceMemoPath.isNullOrBlank() && playingVoicePath == entry.voiceMemoPath) {
+                            Spacer(Modifier.height(10.dp))
+                            AudioMemoPlayerBar(
+                                audioPath = entry.voiceMemoPath,
+                                player = voicePlayer,
+                                strings = strings
+                            )
+                        }
                     }
                 }
             }
-            Spacer(Modifier.height(16.dp))
+
+            item(key = "bottom_spacer") {
+                Spacer(Modifier.height(16.dp))
+            }
         }
+    }
+
+    deleteEntryTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteEntryTarget = null },
+            title = { Text("Supprimer du journal ?") },
+            text = {
+                Text(
+                    "Cette écriture annulée sera retirée définitivement de votre historique sans modifier vos soldes.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = c.textSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val res = onDeleteCleanedEntry(target)
+                    errorMsg = if (res.isValid) null else res.errorMessage
+                    deleteEntryTarget = null
+                }) { Text(strings.delete, color = c.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteEntryTarget = null }) { Text(strings.cancel) }
+            }
+        )
+    }
+
+    if (showPurgeDialog) {
+        var selectedDays by remember { mutableStateOf(90L) }
+        AlertDialog(
+            onDismissRequest = { showPurgeDialog = false },
+            title = { Text("Nettoyer l'historique ancien") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Supprime les anciennes lignes détaillées tout en conservant exactement vos soldes actuels (portefeuilles et coffres) via un report consolidé.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = c.textSecondary
+                    )
+                    SegmentedPillRow(
+                        items = listOf(30L, 90L, 365L),
+                        selected = selectedDays,
+                        label = { d ->
+                            when (d) {
+                                30L -> "> 1 mois"
+                                90L -> "> 3 mois"
+                                else -> "> 1 an"
+                            }
+                        },
+                        onSelect = { selectedDays = it }
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val res = onPurgeOldHistory(todayEpochDay - selectedDays)
+                    errorMsg = if (res.isValid) null else res.errorMessage
+                    showPurgeDialog = false
+                }) { Text("Nettoyer", color = c.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPurgeDialog = false }) { Text(strings.cancel) }
+            }
+        )
     }
 
     previewReceiptPath?.let { path ->

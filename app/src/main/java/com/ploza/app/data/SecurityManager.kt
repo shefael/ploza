@@ -42,6 +42,15 @@ interface SecurityPreferences {
     fun setIndicativeRateFcPerUsd(rate: Double)
     fun isAdConsentGranted(): Boolean
     fun setAdConsentGranted(granted: Boolean)
+    fun isAmountsMasked(): Boolean = false
+    fun setAmountsMasked(masked: Boolean) {}
+    fun isScreenPrivacyEnabled(): Boolean = true
+    fun setScreenPrivacyEnabled(enabled: Boolean) {}
+    fun getOrCreateRecoveryCode(): String = "PLZ-0000-0000"
+    fun verifyRecoveryCode(code: String): Boolean = false
+    fun getLastBackupEpochDay(): Long? = null
+    fun setLastBackupEpochDay(epochDay: Long) {}
+    fun resetAllSecurity() {}
     fun encryptBackupBytes(plainJson: String, password: String): ByteArray
     fun decryptBackupBytes(payloadBytes: ByteArray, password: String): String
 }
@@ -86,7 +95,7 @@ class SecurityManager(context: Context) : SecurityPreferences {
     override fun getLanguage(): AppLanguage = AppLanguage.fromCode(prefs.getString(KEY_LANGUAGE, "fr") ?: "fr")
     override fun setLanguage(lang: AppLanguage) = prefs.edit().putString(KEY_LANGUAGE, lang.code).apply()
 
-    override fun getThemeMode(): ThemeMode = ThemeMode.fromCode(prefs.getString(KEY_THEME_MODE, "system") ?: "system")
+    override fun getThemeMode(): ThemeMode = ThemeMode.fromCode(prefs.getString(KEY_THEME_MODE, "light") ?: "light")
     override fun setThemeMode(mode: ThemeMode) = prefs.edit().putString(KEY_THEME_MODE, mode.code).apply()
 
     override fun isIndicativeRateEnabled(): Boolean = prefs.getBoolean(KEY_RATE_ENABLED, false)
@@ -100,6 +109,45 @@ class SecurityManager(context: Context) : SecurityPreferences {
 
     override fun isAdConsentGranted(): Boolean = prefs.getBoolean(KEY_AD_CONSENT, false)
     override fun setAdConsentGranted(granted: Boolean) = prefs.edit().putBoolean(KEY_AD_CONSENT, granted).apply()
+
+    override fun isAmountsMasked(): Boolean = prefs.getBoolean(KEY_AMOUNTS_MASKED, false)
+    override fun setAmountsMasked(masked: Boolean) = prefs.edit().putBoolean(KEY_AMOUNTS_MASKED, masked).apply()
+
+    override fun isScreenPrivacyEnabled(): Boolean = prefs.getBoolean(KEY_SCREEN_PRIVACY, true)
+    override fun setScreenPrivacyEnabled(enabled: Boolean) = prefs.edit().putBoolean(KEY_SCREEN_PRIVACY, enabled).apply()
+
+    override fun getOrCreateRecoveryCode(): String {
+        val existing = prefs.getString(KEY_RECOVERY_CODE, null)
+        if (!existing.isNullOrBlank()) return existing
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        fun block(): String = (1..4).map { alphabet[random.nextInt(alphabet.length)] }.joinToString("")
+        val generated = "PLZ-${block()}-${block()}"
+        prefs.edit().putString(KEY_RECOVERY_CODE, generated).apply()
+        return generated
+    }
+
+    override fun verifyRecoveryCode(code: String): Boolean {
+        val expected = prefs.getString(KEY_RECOVERY_CODE, null)?.trim()?.uppercase() ?: return false
+        val candidate = code.trim().uppercase().replace(" ", "")
+        return expected.isNotEmpty() && candidate == expected
+    }
+
+    override fun getLastBackupEpochDay(): Long? =
+        if (prefs.contains(KEY_LAST_BACKUP_DAY)) prefs.getLong(KEY_LAST_BACKUP_DAY, 0L) else null
+
+    override fun setLastBackupEpochDay(epochDay: Long) {
+        prefs.edit().putLong(KEY_LAST_BACKUP_DAY, epochDay).apply()
+    }
+
+    override fun resetAllSecurity() {
+        prefs.edit()
+            .remove(KEY_PIN_SALT)
+            .remove(KEY_PIN_HASH)
+            .remove(KEY_BIOMETRIC)
+            .remove(KEY_ONBOARDING_DONE)
+            .remove(KEY_RECOVERY_CODE)
+            .apply()
+    }
 
     override fun encryptBackupBytes(plainJson: String, password: String): ByteArray =
         BackupCryptoCodec.encrypt(plainJson, password)
@@ -119,6 +167,10 @@ class SecurityManager(context: Context) : SecurityPreferences {
         private const val KEY_RATE_ENABLED = "indicative_rate_enabled"
         private const val KEY_RATE_VALUE = "indicative_rate_fc_per_usd"
         private const val KEY_AD_CONSENT = "ad_consent"
+        private const val KEY_AMOUNTS_MASKED = "amounts_masked"
+        private const val KEY_SCREEN_PRIVACY = "screen_privacy_flag_secure"
+        private const val KEY_RECOVERY_CODE = "recovery_code_v3"
+        private const val KEY_LAST_BACKUP_DAY = "last_backup_epoch_day"
         private const val PIN_ITERATIONS = 24_000
     }
 }
