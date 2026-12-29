@@ -1,5 +1,6 @@
 package com.ploza.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -32,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.ploza.app.data.PlozaAppState
 import com.ploza.app.domain.BudgetHealth
 import com.ploza.app.domain.Currency
@@ -53,22 +58,24 @@ import com.ploza.app.domain.PlannedStatus
 import com.ploza.app.domain.PlozaStrings
 import com.ploza.app.domain.ValidationResult
 import com.ploza.app.domain.WalletAccount
+import com.ploza.app.ui.components.CurrencySwitch
 import com.ploza.app.ui.components.InlineValidationBanner
 import com.ploza.app.ui.components.NonIntrusiveAdSlot
-import com.ploza.app.ui.components.OfflineModeChip
 import com.ploza.app.ui.components.PlozaCard
 import com.ploza.app.ui.components.PlozaIconCatalog
+import com.ploza.app.ui.components.PlozaLogoMark
+import com.ploza.app.ui.components.PlozaOutlineButton
 import com.ploza.app.ui.components.PlozaPrimaryButton
 import com.ploza.app.ui.components.StatusChip
 import com.ploza.app.ui.components.StatusTone
 import com.ploza.app.ui.theme.PlozaTheme
 
 /**
- * F02 / F03 / RG01 / RG13 / CA-03 + V2 (P1 / P2 / P4) : Écran d'accueil Soldes.
- * - Deux cartes strictement séparées (USD et FC), jamais additionnées.
- * - Répartition claire du Solde libre par Portefeuille (Espèces, Mobile Money, Banque...) + Coffres réservés.
- * - Appel direct « Déclarer l'argent disponible » tant qu'aucun fonds initial n'est saisi.
- * - Journal en direct des mouvements d'aujourd'hui (Entrées / Sorties / Reste).
+ * Accueil Soldes épuré (niveau produit financier moderne) :
+ * - En-tête sobre avec logo P. et accès direct au Journal et aux Paramètres (zéro badge "Hors-ligne").
+ * - Carte héroïque mono-devise focalisée + aperçu instantané de la seconde devise (séparation stricte USD / FC).
+ * - Progressive disclosure pour la ventilation des portefeuilles, coffres et opérations sur solde libre.
+ * - Un seul CTA marron principal (+ Dépense) accompagné d'actions secondaires neutres.
  */
 @Composable
 fun HomeBalancesScreen(
@@ -93,8 +100,12 @@ fun HomeBalancesScreen(
     onFreeBalanceAction: (Currency, Long, Boolean, String, String?) -> ValidationResult
 ) {
     val c = PlozaTheme.colors
+    var focusedCurrency by rememberSaveable { mutableStateOf(Currency.FC) }
     var freeDialogState by remember { mutableStateOf<Pair<Currency, Boolean>?>(null) }
     var showDeclareMoneyDialog by remember { mutableStateOf(false) }
+
+    val primarySummary = if (focusedCurrency == Currency.FC) state.fcSummary else state.usdSummary
+    val secondarySummary = if (focusedCurrency == Currency.FC) state.usdSummary else state.fcSummary
 
     val hasAnyInflowEver = remember(state.entries) {
         state.entries.any {
@@ -117,27 +128,50 @@ fun HomeBalancesScreen(
     }
     val walletMap = remember(state.wallets) { state.wallets.associateBy { it.id } }
 
+    val primaryIndicativeLabel = remember(
+        focusedCurrency,
+        state.indicativeRateEnabled,
+        state.indicativeRateFcPerUsd,
+        primarySummary.generalBalanceMinor
+    ) {
+        if (!state.indicativeRateEnabled || primarySummary.generalBalanceMinor == 0L || state.indicativeRateFcPerUsd <= 0.0) {
+            null
+        } else if (focusedCurrency == Currency.FC) {
+            val eqUsd = (primarySummary.generalBalanceMinor / state.indicativeRateFcPerUsd).toLong()
+            "${strings.indicativeEquivalentPrefix} · ${MoneyFormatter.format(eqUsd, Currency.USD)}"
+        } else {
+            val eqFc = (primarySummary.generalBalanceMinor * state.indicativeRateFcPerUsd).toLong()
+            "${strings.indicativeEquivalentPrefix} · ${MoneyFormatter.format(eqFc, Currency.FC)}"
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(c.backgroundCanvas)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // En-tête minimaliste : identité officielle + actions utilitaires sobres
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = "PLŌZA.",
-                style = MaterialTheme.typography.headlineLarge,
-                color = c.brandWordmark
-            )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OfflineModeChip(label = strings.offlineBadge)
-                Spacer(Modifier.width(4.dp))
+                PlozaLogoMark(size = 36.dp, cornerRadius = 10.dp, glyphPadding = 7.dp)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "PLŌZA",
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        letterSpacing = 0.8.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = c.brandWordmark
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onOpenHistory) {
                     Icon(
                         imageVector = PlozaIconCatalog.History,
@@ -155,27 +189,22 @@ fun HomeBalancesScreen(
             }
         }
 
-        // V2 (P1) : Appel mis en avant si l'utilisateur n'a pas encore déclaré l'argent qu'il possède
+        // Invitation discrète si aucun solde initial n'a été déclaré
         if (!hasAnyInflowEver) {
-            PlozaCard(backgroundColor = c.chipActiveBg, borderColor = c.accentPrimary) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(PlozaIconCatalog.NavBalances, null, tint = c.accentPrimary, modifier = Modifier.size(22.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            strings.declareAvailableMoneyTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = c.chipActiveFg
-                        )
-                        Text(
-                            strings.declareAvailableMoneyHint,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = c.textPrimary
-                        )
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                PlozaPrimaryButton(
+            PlozaCard(backgroundColor = c.cardSurface) {
+                Text(
+                    text = strings.declareAvailableMoneyTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = c.textPrimary
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = strings.declareAvailableMoneyHint,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = c.textSecondary
+                )
+                Spacer(Modifier.height(12.dp))
+                PlozaOutlineButton(
                     text = strings.declareNowCta,
                     icon = PlozaIconCatalog.AddCircle,
                     onClick = { showDeclareMoneyDialog = true }
@@ -183,273 +212,186 @@ fun HomeBalancesScreen(
             }
         }
 
-        // Carte FC (mise en avant pour l'usage quotidien, strictement séparée de l'USD — RG01)
-        CurrencyBalanceCard(
-            summary = state.fcSummary,
+        // Carte héroïque de la devise active (FC ou USD)
+        HeroCurrencyBalanceCard(
+            summary = primarySummary,
+            selectedCurrency = focusedCurrency,
+            onSelectCurrency = { focusedCurrency = it },
             strings = strings,
-            icon = PlozaIconCatalog.WalletSecondary,
-            indicativeLabel = if (state.indicativeRateEnabled && state.fcSummary.generalBalanceMinor != 0L && state.indicativeRateFcPerUsd > 0.0) {
-                val eqUsd = (state.fcSummary.generalBalanceMinor / state.indicativeRateFcPerUsd).toLong()
-                "${strings.indicativeEquivalentPrefix} : ${MoneyFormatter.format(eqUsd, Currency.USD)}"
-            } else null,
-            onFreeAction = { isDeposit -> freeDialogState = Currency.FC to isDeposit },
-            onGlobalWithdrawal = { onOpenArbitrage(Currency.FC, null, "") },
-            onOpenWallets = { onOpenWallets(Currency.FC) },
+            indicativeLabel = primaryIndicativeLabel,
+            onFreeAction = { isDeposit -> freeDialogState = focusedCurrency to isDeposit },
+            onGlobalWithdrawal = { onOpenArbitrage(focusedCurrency, null, "") },
+            onOpenWallets = { onOpenWallets(focusedCurrency) },
+            onOpenVaultsTab = onOpenVaults,
             onOpenVault = onOpenVaultDetail
         )
 
-        // Carte USD (RG01 : jamais combinée au FC)
-        CurrencyBalanceCard(
-            summary = state.usdSummary,
+        // Aperçu compact de la seconde devise (strictement séparée, bascule en 1 tap)
+        SecondaryCurrencySummaryStrip(
+            summary = secondarySummary,
             strings = strings,
-            icon = PlozaIconCatalog.NavBalances,
-            indicativeLabel = if (state.indicativeRateEnabled && state.usdSummary.generalBalanceMinor != 0L) {
-                val eqFc = (state.usdSummary.generalBalanceMinor * state.indicativeRateFcPerUsd).toLong()
-                "${strings.indicativeEquivalentPrefix} : ${MoneyFormatter.format(eqFc, Currency.FC)}"
-            } else null,
-            onFreeAction = { isDeposit -> freeDialogState = Currency.USD to isDeposit },
-            onGlobalWithdrawal = { onOpenArbitrage(Currency.USD, null, "") },
-            onOpenWallets = { onOpenWallets(Currency.USD) },
-            onOpenVault = onOpenVaultDetail
+            onClick = { focusedCurrency = secondarySummary.currency }
         )
 
-        // Actions rapides principales : Dépense & Revenu côte à côte à égalité visuelle
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            QuickActionTile(
+        // Actions principales : seul "+ Dépense" porte le marron CTA
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            PlozaPrimaryButton(
                 text = strings.expenseAction,
                 icon = PlozaIconCatalog.RemoveCircle,
-                isPrimary = true,
                 onClick = onOpenExpense,
                 modifier = Modifier.weight(1f)
             )
-            QuickActionTile(
+            PlozaOutlineButton(
                 text = strings.incomeAction,
                 icon = PlozaIconCatalog.AddCircle,
-                isPrimary = false,
                 onClick = onOpenIncome,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .height(54.dp)
             )
         }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            QuickActionTile(
-                text = strings.vaultsAction,
-                icon = PlozaIconCatalog.NavVaults,
-                isPrimary = false,
-                onClick = onOpenVaults,
+
+        // Accès rapide secondaire sobre (Budgets, Dettes, Détective)
+        val allBudgetStatuses = state.fcBudgetStatuses + state.usdBudgetStatuses
+        val warningBudgetsCount = allBudgetStatuses.count { it.health != BudgetHealth.SAFE }
+        val openDebtsCount = state.debts.count { it.status == DebtStatus.OPEN }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            CompactToolTile(
+                title = strings.budgetsTitle.substringBefore(" &"),
+                icon = PlozaIconCatalog.Budget,
+                badgeCount = warningBudgetsCount.takeIf { it > 0 },
+                isWarningBadge = true,
+                onClick = onOpenBudgets,
                 modifier = Modifier.weight(1f)
             )
-            QuickActionTile(
-                text = strings.detectiveAction,
+            CompactToolTile(
+                title = strings.debtsTitle.substringBefore(" &"),
+                icon = PlozaIconCatalog.Debt,
+                badgeCount = openDebtsCount.takeIf { it > 0 },
+                isWarningBadge = false,
+                onClick = onOpenDebts,
+                modifier = Modifier.weight(1f)
+            )
+            CompactToolTile(
+                title = strings.detectiveAction,
                 icon = PlozaIconCatalog.Detective,
-                isPrimary = false,
+                badgeCount = null,
+                isWarningBadge = false,
                 onClick = onOpenDetective,
                 modifier = Modifier.weight(1f)
             )
         }
 
-        // V2 (P2 & P4) : Accès rapide Enveloppes Budgétaires & Dettes/Prêts
-        val allBudgetStatuses = state.fcBudgetStatuses + state.usdBudgetStatuses
-        val warningBudgetsCount = allBudgetStatuses.count { it.health != BudgetHealth.SAFE }
-        val openDebtsCount = state.debts.count { it.status == DebtStatus.OPEN }
-
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            PlozaCard(
-                modifier = Modifier.weight(1f),
-                onClick = onOpenBudgets
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(PlozaIconCatalog.Budget, null, tint = c.accentPrimary, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        strings.budgetsTitle,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = c.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
-                StatusChip(
-                    text = when {
-                        warningBudgetsCount > 0 -> "$warningBudgetsCount alerte(s)"
-                        allBudgetStatuses.isNotEmpty() -> "${allBudgetStatuses.size} actif(s)"
-                        else -> "Configurer"
-                    },
-                    tone = if (warningBudgetsCount > 0) StatusTone.WARNING else StatusTone.NEUTRAL
-                )
-            }
-            PlozaCard(
-                modifier = Modifier.weight(1f),
-                onClick = onOpenDebts
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(PlozaIconCatalog.Debt, null, tint = c.accentPrimary, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        strings.debtsTitle,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = c.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
-                StatusChip(
-                    text = if (openDebtsCount > 0) "$openDebtsCount en cours" else "0 en cours",
-                    tone = if (openDebtsCount > 0) StatusTone.ACCENT else StatusTone.NEUTRAL
-                )
-            }
+        // Section unifiée & calme : Aujourd'hui (Pointage, Échéances dues & Mouvements du jour)
+        val dueMilestones = remember(state.milestones, state.vaults, todayEpochDay) {
+            state.milestones.filter { ms ->
+                (ms.status == MilestoneStatus.UPCOMING || ms.status == MilestoneStatus.MISSED) &&
+                    ms.dueEpochDay <= todayEpochDay &&
+                    state.vaults.any { it.id == ms.vaultId && !it.isArchived }
+            }.take(3)
+        }
+        val duePlanned = remember(state.plannedExpenses, todayEpochDay) {
+            state.plannedExpenses.filter {
+                it.status == PlannedStatus.PENDING && it.dueEpochDay <= todayEpochDay
+            }.take(3)
         }
 
-        // V2 (P1) : Journal direct des mouvements d'aujourd'hui (clarté immédiate Entrées vs Sorties)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = strings.todayJournalTitle,
+                text = strings.todaySectionTitle,
                 style = MaterialTheme.typography.titleMedium,
-                color = c.textSecondary
+                color = c.textPrimary
             )
-            TextButton(onClick = onOpenHistory) {
-                Text(strings.ledgerHistoryTitle, color = c.accentPrimary, style = MaterialTheme.typography.labelMedium)
-            }
-        }
-
-        PlozaCard {
-            listOf(Currency.FC, Currency.USD).forEach { cur ->
-                val curToday = todayEntries.filter { it.currency == cur }
-                val todayIn = curToday.filter {
-                    it.type == EntryType.INCOME || it.type == EntryType.FREE_DEPOSIT || it.type == EntryType.INITIAL_BALANCE
-                }.sumOf { it.amountMinor }
-                val todayOut = curToday.filter {
-                    it.type == EntryType.EXPENSE || it.type == EntryType.FREE_WITHDRAWAL || it.type == EntryType.VAULT_WITHDRAWAL_OUT
-                }.sumOf { it.amountMinor }
-
-                if (todayIn > 0L || todayOut > 0L || cur == Currency.FC) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        StatusChip(text = cur.code, tone = StatusTone.NEUTRAL)
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                text = "+${MoneyFormatter.format(todayIn, cur)}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (todayIn > 0L) c.success else c.textSecondary
-                            )
-                            Text(
-                                text = "−${MoneyFormatter.format(todayOut, cur)}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (todayOut > 0L) c.error else c.textSecondary
-                            )
-                        }
-                    }
-                }
-            }
-
             if (todayEntries.isNotEmpty()) {
-                HorizontalDivider(color = c.borderDefault, thickness = 1.dp, modifier = Modifier.padding(vertical = 8.dp))
-                todayEntries.take(6).forEach { entry ->
-                    val netDelta = entry.signedFreeDeltaMinor + entry.signedVaultDeltaMinor
-                    val catItem = entry.categoryOrSourceId?.let { id -> state.categoriesAndSources.firstOrNull { it.id == id } }
-                    val walletLabel = entry.walletId?.let { walletMap[it] }?.let(strings::localizedWalletName)
-                    val title = entry.motif ?: catItem?.let(strings::localizedCatalogName) ?: entry.categoryOrSourceName ?: entry.type.name
-                    val hasMedia = !entry.receiptImagePath.isNullOrBlank() || !entry.voiceMemoPath.isNullOrBlank()
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = PlozaIconCatalog.resolve(catItem?.iconKey ?: "wallet"),
-                            contentDescription = null,
-                            tint = if (netDelta >= 0L) c.success else c.accentPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = title,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = c.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = buildString {
-                                    if (walletLabel != null) append(walletLabel)
-                                    if (entry.tags.isNotEmpty()) {
-                                        if (isNotEmpty()) append(" · ")
-                                        append(entry.tags.joinToString(" ") { "#$it" })
-                                    }
-                                    if (hasMedia) {
-                                        if (isNotEmpty()) append(" · ")
-                                        append("Pièce jointe")
-                                    }
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = c.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Text(
-                            text = if (entry.type == EntryType.WALLET_TRANSFER || entry.type == EntryType.VAULT_TRANSFER) {
-                                "⇄ ${MoneyFormatter.format(entry.amountMinor, entry.currency)}"
-                            } else {
-                                MoneyFormatter.format(netDelta, entry.currency, showSign = true)
-                            },
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = when {
-                                netDelta > 0L -> c.success
-                                netDelta < 0L -> c.textPrimary
-                                else -> c.textSecondary
-                            }
-                        )
-                    }
+                TextButton(
+                    onClick = onOpenHistory,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                ) {
+                    Text(
+                        text = strings.ledgerHistoryTitle,
+                        color = c.textSecondary,
+                        style = MaterialTheme.typography.labelMedium
+                    )
                 }
             }
         }
 
-        // Section Échéances & Pointage du soir
-        Text(
-            text = strings.todaySectionTitle,
-            style = MaterialTheme.typography.titleMedium,
-            color = c.textSecondary
-        )
+        PlozaCard(contentPadding = PaddingValues(16.dp)) {
+            // Pointage rapide du soir
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable {
+                        if (!state.todayZeroSpendLogged) onZeroSpendToday() else onOpenExpense()
+                    }
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(if (state.todayZeroSpendLogged) c.successContainer else c.subtleSurface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = PlozaIconCatalog.CheckCircle,
+                        contentDescription = null,
+                        tint = if (state.todayZeroSpendLogged) c.success else c.textSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = strings.nothingSpentToday,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = c.textPrimary
+                    )
+                    Text(
+                        text = if (state.todayZeroSpendLogged) strings.eveningCheckinDone else strings.eveningCheckinPending,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (state.todayZeroSpendLogged) c.success else c.textSecondary
+                    )
+                }
+                Icon(
+                    imageVector = PlozaIconCatalog.ChevronRight,
+                    contentDescription = null,
+                    tint = c.textTertiary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
 
-        val dueMilestones = state.milestones.filter { ms ->
-            (ms.status == MilestoneStatus.UPCOMING || ms.status == MilestoneStatus.MISSED) &&
-                ms.dueEpochDay <= todayEpochDay &&
-                state.vaults.any { it.id == ms.vaultId && !it.isArchived }
-        }.take(3)
-        val duePlanned = state.plannedExpenses.filter {
-            it.status == PlannedStatus.PENDING && it.dueEpochDay <= todayEpochDay
-        }.take(3)
-
-        PlozaCard {
+            // Échéances de coffres dues aujourd'hui
             dueMilestones.forEach { ms ->
                 val vault = state.vaults.firstOrNull { it.id == ms.vaultId }
                 if (vault != null) {
+                    HorizontalDivider(color = c.borderDefault, thickness = 1.dp, modifier = Modifier.padding(vertical = 10.dp))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onOpenVaultDetail(vault.id) }
-                            .padding(vertical = 6.dp),
+                            .clickable { onOpenVaultDetail(vault.id) },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            PlozaIconCatalog.resolve(vault.iconKey),
+                            imageVector = PlozaIconCatalog.resolve(vault.iconKey),
                             contentDescription = null,
-                            tint = c.accentPrimary,
-                            modifier = Modifier.size(20.dp)
+                            tint = c.textPrimary,
+                            modifier = Modifier.size(19.dp)
                         )
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
                                 text = "${vault.name} · ${ms.label}",
@@ -458,64 +400,104 @@ fun HomeBalancesScreen(
                             )
                             Text(
                                 text = MoneyFormatter.format(ms.plannedAmountMinor, vault.currency),
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.labelMedium,
                                 color = c.textSecondary
                             )
                         }
-                        Icon(PlozaIconCatalog.ChevronRight, null, tint = c.textSecondary)
+                        Icon(PlozaIconCatalog.ChevronRight, null, tint = c.textTertiary, modifier = Modifier.size(18.dp))
                     }
-                    HorizontalDivider(color = c.borderDefault, thickness = 1.dp, modifier = Modifier.padding(vertical = 6.dp))
                 }
             }
 
+            // Dépenses planifiées arrivées à échéance
             duePlanned.forEach { p ->
+                HorizontalDivider(color = c.borderDefault, thickness = 1.dp, modifier = Modifier.padding(vertical = 10.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onOpenPlanning() }
-                        .padding(vertical = 6.dp),
+                        .clickable { onOpenPlanning() },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(PlozaIconCatalog.NavPlanning, null, tint = c.warning, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(10.dp))
+                    Icon(PlozaIconCatalog.NavPlanning, null, tint = c.warning, modifier = Modifier.size(19.dp))
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(p.label, style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
                         Text(
                             text = MoneyFormatter.format(p.amountMinor, p.currency),
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.labelMedium,
                             color = c.textSecondary
                         )
                     }
-                    Icon(PlozaIconCatalog.ChevronRight, null, tint = c.textSecondary)
+                    Icon(PlozaIconCatalog.ChevronRight, null, tint = c.textTertiary, modifier = Modifier.size(18.dp))
                 }
-                HorizontalDivider(color = c.borderDefault, thickness = 1.dp, modifier = Modifier.padding(vertical = 6.dp))
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        if (!state.todayZeroSpendLogged) onZeroSpendToday() else onOpenExpense()
+            // Mouvements enregistrés aujourd'hui (sans bruit +0 / -0 quand vide)
+            if (todayEntries.isNotEmpty()) {
+                HorizontalDivider(color = c.borderDefault, thickness = 1.dp, modifier = Modifier.padding(vertical = 12.dp))
+                todayEntries.take(5).forEachIndexed { idx, entry ->
+                    if (idx > 0) Spacer(Modifier.height(10.dp))
+                    val netDelta = entry.signedFreeDeltaMinor + entry.signedVaultDeltaMinor
+                    val catItem = entry.categoryOrSourceId?.let { id -> state.categoriesAndSources.firstOrNull { it.id == id } }
+                    val walletLabel = entry.walletId?.let { walletMap[it] }?.let(strings::localizedWalletName)
+                    val title = entry.motif ?: catItem?.let(strings::localizedCatalogName) ?: entry.categoryOrSourceName ?: entry.type.name
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(c.subtleSurface),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = PlozaIconCatalog.resolve(catItem?.iconKey ?: "wallet"),
+                                contentDescription = null,
+                                tint = if (netDelta > 0L) c.success else c.textPrimary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = c.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val meta = listOfNotNull(
+                                walletLabel,
+                                entry.tags.takeIf { it.isNotEmpty() }?.joinToString(" ") { "#$it" }
+                            ).joinToString(" · ")
+                            if (meta.isNotEmpty()) {
+                                Text(
+                                    text = meta,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = c.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (entry.type == EntryType.WALLET_TRANSFER || entry.type == EntryType.VAULT_TRANSFER) {
+                                "⇄ ${MoneyFormatter.format(entry.amountMinor, entry.currency)}"
+                            } else {
+                                MoneyFormatter.format(netDelta, entry.currency, showSign = true)
+                            },
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = when {
+                                netDelta > 0L -> c.success
+                                else -> c.textPrimary
+                            }
+                        )
                     }
-                    .padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    PlozaIconCatalog.CheckCircle,
-                    null,
-                    tint = if (state.todayZeroSpendLogged) c.success else c.accentPrimary,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(strings.nothingSpentToday, style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
-                    Text(
-                        text = if (state.todayZeroSpendLogged) strings.eveningCheckinDone else strings.eveningCheckinPending,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (state.todayZeroSpendLogged) c.success else c.textSecondary
-                    )
                 }
-                Icon(PlozaIconCatalog.ChevronRight, null, tint = c.textSecondary)
             }
         }
 
@@ -524,7 +506,7 @@ fun HomeBalancesScreen(
             consentGranted = state.adConsentGranted
         )
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
     }
 
     freeDialogState?.let { (currency, isDeposit) ->
@@ -563,131 +545,263 @@ fun HomeBalancesScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CurrencyBalanceCard(
+private fun HeroCurrencyBalanceCard(
     summary: CurrencyBalanceSummary,
+    selectedCurrency: Currency,
+    onSelectCurrency: (Currency) -> Unit,
     strings: PlozaStrings,
-    icon: ImageVector,
     indicativeLabel: String?,
     onFreeAction: (Boolean) -> Unit,
     onGlobalWithdrawal: () -> Unit,
     onOpenWallets: () -> Unit,
+    onOpenVaultsTab: () -> Unit,
     onOpenVault: (String) -> Unit
 ) {
     val c = PlozaTheme.colors
-    PlozaCard {
+    var showDetails by rememberSaveable { mutableStateOf(false) }
+
+    PlozaCard(contentPadding = PaddingValues(20.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            StatusChip(text = "${summary.currency.code} (${summary.currency.isoCode})", tone = StatusTone.NEUTRAL)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StatusChip(
-                    text = "⇄ ${strings.walletsTitle}",
-                    tone = StatusTone.ACCENT,
-                    onClick = onOpenWallets
+            CurrencySwitch(
+                selected = selectedCurrency,
+                onSelect = onSelectCurrency
+            )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(c.subtleSurface)
+                    .clickable(onClick = onOpenWallets)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = PlozaIconCatalog.WalletSecondary,
+                    contentDescription = null,
+                    tint = c.textPrimary,
+                    modifier = Modifier.size(15.dp)
                 )
-                Spacer(Modifier.width(8.dp))
-                Icon(icon, contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = strings.walletsTitle,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = c.textPrimary
+                )
             }
         }
-        Spacer(Modifier.height(10.dp))
+
+        Spacer(Modifier.height(18.dp))
         Text(
             text = MoneyFormatter.format(summary.generalBalanceMinor, summary.currency),
-            style = MaterialTheme.typography.displaySmall,
-            color = c.textPrimary
+            style = MaterialTheme.typography.displayLarge.copy(fontSize = 36.sp, lineHeight = 42.sp),
+            color = c.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         if (indicativeLabel != null) {
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = indicativeLabel,
                 style = MaterialTheme.typography.labelMedium,
                 color = c.textSecondary
             )
         }
-        Spacer(Modifier.height(12.dp))
-        HorizontalDivider(color = c.borderDefault, thickness = 1.dp)
-        Spacer(Modifier.height(10.dp))
 
-        // Arborescence F03 : ├─ Solde libre + ventilation par portefeuille V2
+        Spacer(Modifier.height(18.dp))
+
+        // Répartition Solde libre vs Réservé (sans caractères ASCII ├─ / └─)
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(c.subtleSurface)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("├─ ${strings.freeBalance}", style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
-            Text(
-                text = MoneyFormatter.format(summary.freeBalanceMinor, summary.currency),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = c.textPrimary
-            )
-        }
-        if (summary.walletBalances.isNotEmpty()) {
-            Spacer(Modifier.height(6.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(onClick = onOpenWallets)
             ) {
-                summary.walletBalances.forEach { wb ->
-                    StatusChip(
-                        text = "${strings.localizedWalletName(wb.wallet)} : ${MoneyFormatter.formatBare(wb.balanceMinor)}",
-                        tone = StatusTone.NEUTRAL,
-                        icon = PlozaIconCatalog.resolve(wb.wallet.iconKey),
-                        onClick = onOpenWallets
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text("└─ ${strings.reserved}", style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
-            Text(
-                text = MoneyFormatter.format(summary.reservedBalanceMinor, summary.currency),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = c.textPrimary
-            )
-        }
-
-        if (summary.vaultBalances.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                summary.vaultBalances.forEach { item ->
-                    StatusChip(
-                        text = "${MoneyFormatter.formatBare(item.balanceMinor)} ${item.vault.name}",
-                        tone = StatusTone.ACCENT,
-                        icon = PlozaIconCatalog.resolve(item.vault.iconKey),
-                        onClick = { onOpenVault(item.vault.id) }
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            TextButton(onClick = { onFreeAction(true) }, modifier = Modifier.weight(1f)) {
-                Text(strings.depositFreeBtn, color = c.accentPrimary, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-            }
-            TextButton(onClick = { onFreeAction(false) }, modifier = Modifier.weight(1f)) {
-                Text(strings.withdrawFreeBtn, color = c.accentPrimary, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-            }
-            TextButton(onClick = onGlobalWithdrawal, modifier = Modifier.weight(1.3f)) {
-                Icon(PlozaIconCatalog.Arbitrage, null, tint = c.accentPrimary, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
                 Text(
-                    strings.globalWithdrawBtn,
-                    color = c.accentPrimary,
-                    style = MaterialTheme.typography.labelLarge,
+                    text = strings.freeBalance,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = c.textSecondary
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = MoneyFormatter.format(summary.freeBalanceMinor, summary.currency),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = c.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .width(1.dp)
+                    .height(28.dp)
+                    .background(c.borderDefault)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(onClick = onOpenVaultsTab)
+            ) {
+                Text(
+                    text = strings.reserved,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = c.textSecondary
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = MoneyFormatter.format(summary.reservedBalanceMinor, summary.currency),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = c.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Progressive disclosure : ventilation détaillée des portefeuilles / coffres et opérations libres
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { showDetails = !showDetails }
+                .padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (showDetails) "Masquer la répartition" else "Répartition & ajustements",
+                style = MaterialTheme.typography.labelMedium,
+                color = c.textSecondary
+            )
+            Text(
+                text = if (showDetails) "−" else "+",
+                style = MaterialTheme.typography.titleMedium,
+                color = c.textSecondary
+            )
+        }
+
+        AnimatedVisibility(visible = showDetails) {
+            Column(modifier = Modifier.padding(top = 10.dp)) {
+                if (summary.walletBalances.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        summary.walletBalances.forEach { wb ->
+                            StatusChip(
+                                text = "${strings.localizedWalletName(wb.wallet)} · ${MoneyFormatter.formatBare(wb.balanceMinor)}",
+                                tone = StatusTone.NEUTRAL,
+                                icon = PlozaIconCatalog.resolve(wb.wallet.iconKey),
+                                onClick = onOpenWallets
+                            )
+                        }
+                    }
+                }
+                if (summary.vaultBalances.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        summary.vaultBalances.forEach { item ->
+                            StatusChip(
+                                text = "${item.vault.name} · ${MoneyFormatter.formatBare(item.balanceMinor)}",
+                                tone = StatusTone.ACCENT,
+                                icon = PlozaIconCatalog.resolve(item.vault.iconKey),
+                                onClick = { onOpenVault(item.vault.id) }
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = c.borderDefault, thickness = 1.dp)
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    TextButton(onClick = { onFreeAction(true) }, modifier = Modifier.weight(1f)) {
+                        Text(strings.depositFreeBtn, color = c.textPrimary, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
+                    TextButton(onClick = { onFreeAction(false) }, modifier = Modifier.weight(1f)) {
+                        Text(strings.withdrawFreeBtn, color = c.textPrimary, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
+                    TextButton(onClick = onGlobalWithdrawal, modifier = Modifier.weight(1.3f)) {
+                        Icon(PlozaIconCatalog.Arbitrage, null, tint = c.textPrimary, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            strings.globalWithdrawBtn,
+                            color = c.textPrimary,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SecondaryCurrencySummaryStrip(
+    summary: CurrencyBalanceSummary,
+    strings: PlozaStrings,
+    onClick: () -> Unit
+) {
+    val c = PlozaTheme.colors
+    PlozaCard(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(c.subtleSurface)
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = summary.currency.code,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = c.textPrimary
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "${strings.freeBalance} : ${MoneyFormatter.format(summary.freeBalanceMinor, summary.currency)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = c.textSecondary
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = MoneyFormatter.format(summary.generalBalanceMinor, summary.currency),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = c.textPrimary
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = PlozaIconCatalog.ChevronRight,
+                    contentDescription = null,
+                    tint = c.textTertiary,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -695,37 +809,55 @@ private fun CurrencyBalanceCard(
 }
 
 @Composable
-private fun QuickActionTile(
-    text: String,
+private fun CompactToolTile(
+    title: String,
     icon: ImageVector,
-    isPrimary: Boolean,
+    badgeCount: Int?,
+    isWarningBadge: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val c = PlozaTheme.colors
     val shape = RoundedCornerShape(14.dp)
-    Row(
+    Column(
         modifier = modifier
-            .height(58.dp)
             .clip(shape)
-            .background(if (isPrimary) c.accentPrimary else c.cardSurface)
-            .then(if (!isPrimary) Modifier.border(1.dp, c.borderDefault, shape) else Modifier)
+            .background(c.cardSurface)
+            .border(1.dp, c.borderDefault, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (isPrimary) c.onAccentPrimary else c.accentPrimary,
-            modifier = Modifier.size(20.dp)
-        )
-        Spacer(Modifier.width(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = c.textPrimary,
+                modifier = Modifier.size(19.dp)
+            )
+            if (badgeCount != null) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (isWarningBadge) c.warningContainer else c.subtleSurface)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = badgeCount.toString(),
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                        color = if (isWarningBadge) c.warning else c.textPrimary
+                    )
+                }
+            }
+        }
         Text(
-            text = text,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = if (isPrimary) c.onAccentPrimary else c.textPrimary,
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            color = c.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -828,7 +960,7 @@ private fun DeclareStartingMoneyDialog(
                 OutlinedTextField(
                     value = fcCash,
                     onValueChange = { fcCash = it; errorMsg = null },
-                    label = { Text("FC · Espèces (Poche)") },
+                    label = { Text("FC · Espèces") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth()
@@ -844,7 +976,7 @@ private fun DeclareStartingMoneyDialog(
                 OutlinedTextField(
                     value = usdCash,
                     onValueChange = { usdCash = it; errorMsg = null },
-                    label = { Text("USD · Espèces (Poche)") },
+                    label = { Text("USD · Espèces") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth()

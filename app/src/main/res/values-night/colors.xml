@@ -1,33 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- PLŌZA — Neutral Canvas (Dark) + Warm Earth Accents (Android API 26+) -->
+<!-- PLŌZA — Graduated Gray Dark Scale (Zero #000000 pure black) -->
 <resources>
-    <!-- Canvas neutre Dark Mode — noir doux légèrement gris (~85-90 %) -->
-    <color name="ploza_background">#121212</color>
-    <color name="ploza_surface_card">#1C1C1B</color>
-    <color name="ploza_surface_subtle">#252523</color>
-    <color name="ploza_border_default">#2C2C2A</color>
-    <color name="ploza_border_strong">#666662</color>
-    <color name="ploza_text_primary">#F4F4F2</color>
-    <color name="ploza_text_secondary">#A3A39E</color>
-    <color name="ploza_nav_background">#181817</color>
-    <color name="ploza_nav_inactive">#A3A39E</color>
+    <color name="ploza_background">#141619</color>
+    <color name="ploza_surface_card">#1D2025</color>
+    <color name="ploza_surface_subtle">#252930</color>
+    <color name="ploza_border_default">#2B3038</color>
+    <color name="ploza_border_strong">#454B56</color>
+    <color name="ploza_text_primary">#F3F4F6</color>
+    <color name="ploza_text_secondary">#9CA3AF</color>
+    <color name="ploza_nav_background">#181A1E</color>
+    <color name="ploza_nav_inactive">#9CA3AF</color>
 
-    <!-- Accents de marque Warm Earth (~5-10 % : CTA, notif, onglet actif, jauges, logo) -->
-    <color name="ploza_earth_brown">#D49572</color>
-    <color name="ploza_warm_cream_chip">#2D231E</color>
-    <color name="ploza_terracotta">#D49572</color>
-    <color name="ploza_terracotta_accent">#D49572</color>
-    <color name="ploza_terracotta_pressed">#C0805E</color>
-    <color name="ploza_on_accent">#1A1412</color>
-    <color name="ploza_sand">#5A4E44</color>
+    <!-- Accents Dark -->
+    <color name="ploza_earth_brown">#8E634D</color>
+    <color name="ploza_warm_cream_chip">#2E333C</color>
+    <color name="ploza_terracotta">#8E634D</color>
+    <color name="ploza_terracotta_accent">#8E634D</color>
+    <color name="ploza_terracotta_pressed">#78523F</color>
+    <color name="ploza_on_accent">#FFFFFF</color>
+    <color name="ploza_sand">#454B56</color>
 
     <!-- Sémantiques Dark -->
-    <color name="ploza_success">#7BC7A0</color>
-    <color name="ploza_success_container">#183226</color>
-    <color name="ploza_warning">#F0B36B</color>
-    <color name="ploza_warning_container">#352613</color>
-    <color name="ploza_error">#F08B7D</color>
-    <color name="ploza_error_container">#3A1D19</color>
-    <color name="ploza_info">#88B6D8</color>
-    <color name="ploza_info_container">#182A38</color>
+    <color name="ploza_success">#6EE7B7</color>
+    <color name="ploza_success_container">#173128</color>
+    <color name="ploza_warning">#FBBF77</color>
+    <color name="ploza_warning_container">#332718</color>
+    <color name="ploza_error">#FCA5A5</color>
+    <color name="ploza_error_container">#361E20</color>
+    <color name="ploza_info">#93C5FD</color>
+    <color name="ploza_info_container">#1A2A3D</color>
 </resources>

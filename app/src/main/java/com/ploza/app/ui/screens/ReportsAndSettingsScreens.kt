@@ -604,7 +604,7 @@ fun ReportsAnalyticsScreen(
         }
 
         // 1 seule recommandation factuelle en conclusion (F09)
-        PlozaCard(backgroundColor = c.chipActiveBg, borderColor = c.accentPrimary) {
+        PlozaCard(backgroundColor = c.subtleSurface) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(PlozaIconCatalog.Lightbulb, null, tint = c.accentPrimary, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
@@ -1415,7 +1415,7 @@ fun CategoriesSourcesScreen(
                     Icon(PlozaIconCatalog.Lock, null, tint = c.textSecondary, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "F11 : Tout élément déjà utilisé dans l'historique ne peut pas être supprimé (masquage uniquement).",
+                        "Les éléments déjà utilisés dans le journal peuvent être masqués afin de préserver l'historique.",
                         style = MaterialTheme.typography.labelMedium,
                         color = c.textSecondary
                     )

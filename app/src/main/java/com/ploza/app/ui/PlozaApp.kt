@@ -793,7 +793,7 @@ private fun PlozaBottomNav(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(PlozaDimens.BottomNavHeight)
-                .padding(horizontal = 4.dp),
+                .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceAround
         ) {
@@ -802,23 +802,34 @@ private fun PlozaBottomNav(
                 Column(
                     modifier = Modifier
                         .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable { onSelectTab(tab) }
-                        .padding(vertical = 8.dp),
+                        .padding(vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = label,
-                        tint = if (active) c.accentPrimary else c.textSecondary,
-                        modifier = Modifier.size(23.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                if (active) c.subtleSurface else androidx.compose.ui.graphics.Color.Transparent
+                            )
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = label,
+                            tint = if (active) c.textPrimary else c.textSecondary,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
                     Spacer(Modifier.height(3.dp))
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
                         ),
-                        color = if (active) c.accentPrimary else c.textSecondary,
+                        color = if (active) c.textPrimary else c.textSecondary,
                         maxLines = 1
                     )
                 }

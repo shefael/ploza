@@ -38,11 +38,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ploza.app.R
 import com.ploza.app.domain.AppLanguage
 import com.ploza.app.domain.Currency
 import com.ploza.app.domain.PlozaStrings
@@ -52,16 +55,47 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+/**
+ * Emblème officiel PLŌZA ("P.") calibré pour un contraste optimal sur fond clair
+ * (#40332E sur #FFFFFF) comme sur fond gris sombre (#F3EFEA sur #252930).
+ */
+@Composable
+fun PlozaLogoMark(
+    modifier: Modifier = Modifier,
+    size: Dp = 44.dp,
+    cornerRadius: Dp = 13.dp,
+    glyphPadding: Dp = 9.dp
+) {
+    val c = PlozaTheme.colors
+    val shape = RoundedCornerShape(cornerRadius)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(c.logoContainerBg)
+            .border(1.dp, c.borderDefault, shape)
+            .padding(glyphPadding),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            painter = painterResource(id = R.drawable.ic_ploza_logo),
+            contentDescription = "PLŌZA",
+            tint = c.logoGlyph,
+            modifier = Modifier.fillMaxWidth().fillMaxHeight()
+        )
+    }
+}
+
 @Composable
 fun PlozaCard(
     modifier: Modifier = Modifier,
     backgroundColor: Color = PlozaTheme.colors.cardSurface,
     borderColor: Color = PlozaTheme.colors.borderDefault,
-    contentPadding: PaddingValues = PaddingValues(16.dp),
+    contentPadding: PaddingValues = PaddingValues(18.dp),
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(18.dp)
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -78,6 +112,9 @@ fun PlozaCard(
     }
 }
 
+/**
+ * Seul bouton utilisant la couleur marron signature (ctaBackground) en mode clair.
+ */
 @Composable
 fun PlozaPrimaryButton(
     text: String,
@@ -86,23 +123,24 @@ fun PlozaPrimaryButton(
     enabled: Boolean = true,
     icon: ImageVector? = null
 ) {
+    val c = PlozaTheme.colors
     Button(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = PlozaDimens.PrimaryActionHeight),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = PlozaTheme.colors.accentPrimary,
-            contentColor = PlozaTheme.colors.onAccentPrimary,
-            disabledContainerColor = PlozaTheme.colors.subtleSurface,
-            disabledContentColor = PlozaTheme.colors.textSecondary
+            containerColor = c.ctaBackground,
+            contentColor = c.onCta,
+            disabledContainerColor = c.subtleSurface,
+            disabledContentColor = c.textTertiary
         ),
         elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp)
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+            Icon(icon, contentDescription = null, modifier = Modifier.size(19.dp))
             Spacer(Modifier.width(8.dp))
         }
         Text(
@@ -123,15 +161,20 @@ fun PlozaOutlineButton(
     icon: ImageVector? = null,
     tintColor: Color = PlozaTheme.colors.textPrimary
 ) {
+    val c = PlozaTheme.colors
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = PlozaDimens.MinTouchTarget),
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, PlozaTheme.colors.borderDefault),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = tintColor)
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, c.borderDefault),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = c.cardSurface,
+            contentColor = tintColor,
+            disabledContentColor = c.textTertiary
+        )
     ) {
         if (icon != null) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -139,7 +182,7 @@ fun PlozaOutlineButton(
         }
         Text(
             text = text,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -156,7 +199,7 @@ fun PlozaTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (onBack != null) {
@@ -172,7 +215,7 @@ fun PlozaTopBar(
             }
             Spacer(Modifier.width(4.dp))
         } else {
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(6.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -182,7 +225,7 @@ fun PlozaTopBar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (subtitle != null) {
+            if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelMedium,
@@ -205,12 +248,13 @@ fun CurrencySwitch(
     onSelect: (Currency) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colors = PlozaTheme.colors
+    val c = PlozaTheme.colors
+    val trackShape = RoundedCornerShape(12.dp)
+    val itemShape = RoundedCornerShape(9.dp)
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(colors.subtleSurface)
-            .border(1.dp, colors.borderDefault, RoundedCornerShape(999.dp))
+            .clip(trackShape)
+            .background(c.subtleSurface)
             .padding(3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -218,19 +262,21 @@ fun CurrencySwitch(
             val active = currency == selected
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (active) colors.chipActiveBg else Color.Transparent)
+                    .clip(itemShape)
+                    .background(if (active) c.segmentActiveBg else Color.Transparent)
                     .then(
-                        if (active) Modifier.border(1.dp, colors.accentPrimary, RoundedCornerShape(999.dp)) else Modifier
+                        if (active) Modifier.border(1.dp, c.borderDefault, itemShape) else Modifier
                     )
                     .clickable { onSelect(currency) }
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = currency.code,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (active) colors.chipActiveFg else colors.textSecondary
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                    ),
+                    color = if (active) c.textPrimary else c.textSecondary
                 )
             }
         }
@@ -245,13 +291,14 @@ fun <T> SegmentedPillRow(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colors = PlozaTheme.colors
+    val c = PlozaTheme.colors
+    val trackShape = RoundedCornerShape(12.dp)
+    val itemShape = RoundedCornerShape(9.dp)
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(999.dp))
-            .background(colors.subtleSurface)
-            .border(1.dp, colors.borderDefault, RoundedCornerShape(999.dp))
+            .clip(trackShape)
+            .background(c.subtleSurface)
             .padding(3.dp)
     ) {
         items.forEach { item ->
@@ -259,16 +306,22 @@ fun <T> SegmentedPillRow(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (active) colors.accentPrimary else Color.Transparent)
+                    .clip(itemShape)
+                    .background(if (active) c.segmentActiveBg else Color.Transparent)
+                    .then(
+                        if (active) Modifier.border(1.dp, c.borderDefault, itemShape) else Modifier
+                    )
                     .clickable { onSelect(item) }
-                    .padding(vertical = 9.dp, horizontal = 4.dp),
+                    .padding(vertical = 8.dp, horizontal = 4.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = label(item),
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
-                    color = if (active) colors.onAccentPrimary else colors.textSecondary,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 12.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+                    ),
+                    color = if (active) c.textPrimary else c.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -288,29 +341,31 @@ fun StatusChip(
     onClick: (() -> Unit)? = null
 ) {
     val c = PlozaTheme.colors
-    val (bg, fg) = when (tone) {
-        StatusTone.NEUTRAL -> c.subtleSurface to c.textSecondary
-        StatusTone.ACCENT -> c.chipActiveBg to c.chipActiveFg
-        StatusTone.SUCCESS -> c.successContainer to c.success
-        StatusTone.WARNING -> c.warningContainer to c.warning
-        StatusTone.ERROR -> c.errorContainer to c.error
-        StatusTone.INFO -> c.infoContainer to c.info
+    val (bg, fg, borderCol) = when (tone) {
+        StatusTone.NEUTRAL -> Triple(c.subtleSurface, c.textSecondary, Color.Transparent)
+        StatusTone.ACCENT -> Triple(c.chipActiveBg, c.chipActiveFg, c.borderStrong)
+        StatusTone.SUCCESS -> Triple(c.successContainer, c.success, Color.Transparent)
+        StatusTone.WARNING -> Triple(c.warningContainer, c.warning, Color.Transparent)
+        StatusTone.ERROR -> Triple(c.errorContainer, c.error, Color.Transparent)
+        StatusTone.INFO -> Triple(c.infoContainer, c.info, Color.Transparent)
     }
+    val shape = RoundedCornerShape(999.dp)
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(shape)
             .background(bg)
+            .then(if (borderCol != Color.Transparent) Modifier.border(1.dp, borderCol, shape) else Modifier)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {
             Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(14.dp))
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(5.dp))
         }
         Text(
             text = text,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
             color = fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -319,23 +374,14 @@ fun StatusChip(
 }
 
 @Composable
-fun OfflineModeChip(label: String) {
-    StatusChip(
-        text = label,
-        tone = StatusTone.NEUTRAL,
-        icon = PlozaIconCatalog.CloudOff
-    )
-}
-
-@Composable
 fun PlozaProgressBar(fraction: Float, isOverflow: Boolean = false) {
     val c = PlozaTheme.colors
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(10.dp)
+            .height(8.dp)
             .clip(RoundedCornerShape(999.dp))
-            .background(c.borderDefault)
+            .background(c.subtleSurface)
     ) {
         Box(
             modifier = Modifier
@@ -371,7 +417,7 @@ fun IconPickerGrid(
                     .background(if (active) c.chipActiveBg else c.subtleSurface)
                     .border(
                         width = if (active) 1.5.dp else 1.dp,
-                        color = if (active) c.accentPrimary else c.borderDefault,
+                        color = if (active) c.textPrimary else c.borderDefault,
                         shape = RoundedCornerShape(12.dp)
                     )
                     .clickable { onSelectKey(key) },
@@ -380,8 +426,8 @@ fun IconPickerGrid(
                 Icon(
                     imageVector = vector,
                     contentDescription = key,
-                    tint = if (active) c.accentPrimary else c.textSecondary,
-                    modifier = Modifier.size(22.dp)
+                    tint = if (active) c.textPrimary else c.textSecondary,
+                    modifier = Modifier.size(21.dp)
                 )
             }
         }
@@ -389,8 +435,8 @@ fun IconPickerGrid(
 }
 
 /**
- * Pavé numérique ergonomique à une main (touches >= 60 dp, police claire),
- * enrichi en V2 d'une barre d'opérateurs de calculatrice optionnelle (+, −, ×, =).
+ * Pavé numérique ergonomique à une main (touches sobres, chiffres tabulaires),
+ * avec barre d'opérateurs de calculatrice optionnelle (+, −, ×, =).
  */
 @Composable
 fun PlozaNumericKeypad(
@@ -403,13 +449,14 @@ fun PlozaNumericKeypad(
     onEvaluate: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val colors = PlozaTheme.colors
+    val c = PlozaTheme.colors
     val rows = listOf(
         listOf("1", "2", "3"),
         listOf("4", "5", "6"),
         listOf("7", "8", "9"),
         listOf(if (showComma) "," else "", "0", "DEL")
     )
+    val keyShape = RoundedCornerShape(14.dp)
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -426,10 +473,10 @@ fun PlozaNumericKeypad(
                             .weight(1f)
                             .height(40.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (isEq) colors.chipActiveBg else colors.cardSurface)
+                            .background(if (isEq) c.chipActiveBg else c.cardSurface)
                             .border(
                                 1.dp,
-                                if (isEq) colors.accentPrimary else colors.borderDefault,
+                                if (isEq) c.borderStrong else c.borderDefault,
                                 RoundedCornerShape(10.dp)
                             )
                             .clickable {
@@ -440,7 +487,7 @@ fun PlozaNumericKeypad(
                         Text(
                             text = op,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = if (isEq) colors.accentPrimary else colors.textPrimary
+                            color = c.textPrimary
                         )
                     }
                 }
@@ -463,8 +510,11 @@ fun PlozaNumericKeypad(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(PlozaDimens.KeypadButtonHeight)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(colors.subtleSurface)
+                                .clip(keyShape)
+                                .background(c.subtleSurface)
+                                .then(
+                                    if (c.isDark) Modifier.border(1.dp, c.borderDefault, keyShape) else Modifier
+                                )
                                 .clickable {
                                     when (key) {
                                         "DEL" -> onBackspace()
@@ -478,14 +528,17 @@ fun PlozaNumericKeypad(
                                 Icon(
                                     imageVector = PlozaIconCatalog.Backspace,
                                     contentDescription = "Backspace",
-                                    tint = colors.textPrimary,
-                                    modifier = Modifier.size(22.dp)
+                                    tint = c.textPrimary,
+                                    modifier = Modifier.size(21.dp)
                                 )
                             } else {
                                 Text(
                                     text = key,
-                                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp),
-                                    color = colors.textPrimary
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontSize = 22.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = c.textPrimary
                                 )
                             }
                         }
@@ -497,8 +550,7 @@ fun PlozaNumericKeypad(
 }
 
 /**
- * Section 8 & CA-08 : Bannière publicitaire discrète hors des flux de saisie,
- * masquée sans aucun décalage en mode avion ou sans consentement.
+ * Bannière partenaire discrète hors des flux de saisie, masquée sans décalage sans consentement.
  */
 @Composable
 fun NonIntrusiveAdSlot(
@@ -511,16 +563,16 @@ fun NonIntrusiveAdSlot(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(colors.subtleSurface)
-            .border(1.dp, colors.borderDefault, RoundedCornerShape(12.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .border(1.dp, colors.borderDefault, RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         StatusChip(text = "Ad", tone = StatusTone.NEUTRAL)
         Spacer(Modifier.width(10.dp))
         Text(
-            text = "PLŌZA Partner · Education financière locale",
+            text = "PLŌZA Partner · Éducation financière",
             style = MaterialTheme.typography.bodyMedium,
             color = colors.textSecondary,
             modifier = Modifier.weight(1f),
@@ -530,8 +582,8 @@ fun NonIntrusiveAdSlot(
         Icon(
             imageVector = PlozaIconCatalog.Info,
             contentDescription = null,
-            tint = colors.textSecondary,
-            modifier = Modifier.size(18.dp)
+            tint = colors.textTertiary,
+            modifier = Modifier.size(17.dp)
         )
     }
 }
@@ -545,7 +597,7 @@ fun NonIntrusiveInterstitialDialog(
         title = { Text("Espace partenaire PLŌZA") },
         text = {
             Text(
-                "PLŌZA reste 100 % gratuit et hors-ligne grâce au soutien publicitaire non intrusif hors des écrans de saisie."
+                "PLŌZA reste gratuit grâce à un soutien partenaire discret, toujours situé en dehors de vos écrans de saisie."
             )
         },
         confirmButton = {
@@ -571,17 +623,17 @@ fun EmptyStateCard(
                     .background(PlozaTheme.colors.subtleSurface),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, null, tint = PlozaTheme.colors.accentPrimary)
+                Icon(icon, null, tint = PlozaTheme.colors.textPrimary, modifier = Modifier.size(20.dp))
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleMedium, color = PlozaTheme.colors.textPrimary)
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(3.dp))
                 Text(description, style = MaterialTheme.typography.bodyMedium, color = PlozaTheme.colors.textSecondary)
             }
         }
         if (ctaText != null && onCta != null) {
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
             PlozaPrimaryButton(text = ctaText, onClick = onCta)
         }
     }
@@ -593,9 +645,9 @@ fun InlineValidationBanner(message: String?) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(PlozaTheme.colors.errorContainer)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(

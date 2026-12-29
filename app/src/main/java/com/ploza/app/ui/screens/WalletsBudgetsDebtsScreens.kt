@@ -104,7 +104,7 @@ fun WalletsAndTransferScreen(
     ) {
         PlozaTopBar(
             title = strings.walletsTitle,
-            subtitle = "Espèces · Mobile Money · Banque (RG01)",
+            subtitle = "Espèces · Mobile Money · Banque",
             onBack = onBack,
             trailing = {
                 CurrencySwitch(
@@ -188,7 +188,7 @@ fun WalletsAndTransferScreen(
 
             // Transfert interne entre portefeuilles (0 impact dépenses/revenus)
             if (wallets.size >= 2) {
-                PlozaCard(borderColor = c.accentPrimary) {
+                PlozaCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(PlozaIconCatalog.SwapVaults, null, tint = c.accentPrimary, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
@@ -639,7 +639,7 @@ fun DebtsAndLoansScreen(
     ) {
         PlozaTopBar(
             title = strings.debtsTitle,
-            subtitle = "${strings.owedToMeLabel} · ${strings.owedByMeLabel} (RG01)",
+            subtitle = "${strings.owedToMeLabel} · ${strings.owedByMeLabel}",
             onBack = onBack,
             trailing = {
                 CurrencySwitch(selected = currency, onSelect = { currency = it })

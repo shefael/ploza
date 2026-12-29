@@ -86,7 +86,7 @@ class SecurityManager(context: Context) : SecurityPreferences {
     override fun getLanguage(): AppLanguage = AppLanguage.fromCode(prefs.getString(KEY_LANGUAGE, "fr") ?: "fr")
     override fun setLanguage(lang: AppLanguage) = prefs.edit().putString(KEY_LANGUAGE, lang.code).apply()
 
-    override fun getThemeMode(): ThemeMode = ThemeMode.fromCode(prefs.getString(KEY_THEME_MODE, "system") ?: "system")
+    override fun getThemeMode(): ThemeMode = ThemeMode.fromCode(prefs.getString(KEY_THEME_MODE, "light") ?: "light")
     override fun setThemeMode(mode: ThemeMode) = prefs.edit().putString(KEY_THEME_MODE, mode.code).apply()
 
     override fun isIndicativeRateEnabled(): Boolean = prefs.getBoolean(KEY_RATE_ENABLED, false)

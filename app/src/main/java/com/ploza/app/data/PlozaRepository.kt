@@ -59,7 +59,7 @@ data class PlozaAppState(
     val biometricEnabled: Boolean = false,
     val autoLockMinutes: Int = 2,
     val language: AppLanguage = AppLanguage.FR,
-    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val themeMode: ThemeMode = ThemeMode.LIGHT,
     val indicativeRateEnabled: Boolean = false,
     val indicativeRateFcPerUsd: Double = 2850.0,
     val adConsentGranted: Boolean = false,
@@ -261,7 +261,7 @@ class PlozaRepository(
         initialFcMomoMinor: Long? = null
     ): ValidationResult {
         if (pin.length !in 4..6 || !pin.all { it.isDigit() }) {
-            return ValidationResult.error("Code PIN obligatoire : 4 à 6 chiffres (F12).")
+            return ValidationResult.error("Code PIN obligatoire : 4 à 6 chiffres.")
         }
         security.savePin(pin)
         security.setBiometricEnabled(biometricEnabled)

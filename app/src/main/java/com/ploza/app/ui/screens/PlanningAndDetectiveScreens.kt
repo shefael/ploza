@@ -151,7 +151,7 @@ fun PlanningUpcomingScreen(
         InlineValidationBanner(actionError)
 
         dueToday.forEach { item ->
-            PlozaCard(borderColor = c.accentPrimary) {
+            PlozaCard(borderColor = c.borderStrong) {
                 StatusChip("${strings.todayWord} · 09h00", StatusTone.ACCENT, PlozaIconCatalog.Schedule)
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -254,7 +254,7 @@ fun PlanningUpcomingScreen(
 
         if (cancelledOrConfirmed.isNotEmpty()) {
             PlozaCard(backgroundColor = c.subtleSurface) {
-                Text("Traçabilité récente (F07)", style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
+                Text("Historique récent", style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
                 Spacer(Modifier.height(6.dp))
                 cancelledOrConfirmed.forEach { item ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {

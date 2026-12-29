@@ -385,7 +385,7 @@ fun VaultCreateScreen(
                 }
 
                 if (previewRhythm != null) {
-                    PlozaCard(backgroundColor = c.chipActiveBg, borderColor = c.accentPrimary) {
+                    PlozaCard(backgroundColor = c.subtleSurface, borderColor = c.borderStrong) {
                         Text(strings.requiredRhythmPreview, style = MaterialTheme.typography.labelMedium, color = c.chipActiveFg)
                         Spacer(Modifier.height(4.dp))
                         Text(
@@ -669,9 +669,9 @@ fun VaultDetailScreen(
                                     color = c.textSecondary
                                 )
                             }
-                            if (!e.isReversed && e.type != EntryType.REVERSAL) {
+                    if ( !e.isReversed && e.type != EntryType.REVERSAL) {
                                 IconButton(onClick = { onReverseEntry(e) }) {
-                                    Icon(PlozaIconCatalog.Undo, "RG09", tint = c.textSecondary)
+                                    Icon(PlozaIconCatalog.Undo, strings.cancel, tint = c.textSecondary)
                                 }
                             }
                         }
@@ -765,7 +765,7 @@ fun VaultDetailScreen(
                         singleLine = true
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("→ ${strings.freeBalance} (RG05)", modifier = Modifier.weight(1f))
+                        Text("→ ${strings.freeBalance}", modifier = Modifier.weight(1f))
                         Switch(checked = toFree, onCheckedChange = { toFree = it })
                     }
                     OutlinedTextField(value = motif, onValueChange = { motif = it }, label = { Text(strings.motifMandatory) }, singleLine = true)

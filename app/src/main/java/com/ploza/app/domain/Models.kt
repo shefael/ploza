@@ -32,13 +32,13 @@ enum class AppLanguage(val code: String, val shortLabel: String, val displayName
 }
 
 enum class ThemeMode(val code: String) {
-    SYSTEM("system"),
     LIGHT("light"),
-    DARK("dark");
+    DARK("dark"),
+    SYSTEM("system");
 
     companion object {
         fun fromCode(code: String): ThemeMode =
-            entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: SYSTEM
+            entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: LIGHT
     }
 }
 

@@ -182,6 +182,16 @@ fun QuickExpenseScreen(
     var showCreateCat by remember { mutableStateOf(false) }
     var showSaveTemplateDialog by remember { mutableStateOf(false) }
     var showReceiptDialog by remember { mutableStateOf(false) }
+    var showAdvancedOptions by remember {
+        mutableStateOf(
+            editingEntry != null && (
+                !editingEntry.note.isNullOrBlank() ||
+                    editingEntry.tags.isNotEmpty() ||
+                    editingEntry.receiptImagePath != null ||
+                    editingEntry.voiceMemoPath != null
+                )
+        )
+    }
     var selectedDate by remember { mutableStateOf(editingEntry?.dateEpochDay ?: todayEpochDay) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
@@ -493,13 +503,20 @@ fun QuickExpenseScreen(
                 }
             }
 
-            // Méta-options V2 (Portefeuille / Coffre, Date ≤ 7j, Note, Tags, Reçu photo, Mémo vocal)
+            // Méta-options épurées avec Progressive Disclosure (Portefeuille, Date, + Options)
             val originLabel = selectedOriginVaultId?.let { id ->
                 val vName = state.vaults.firstOrNull { it.id == id }?.name ?: strings.vaultsTitle
                 "Coffre · $vName"
             } ?: currencyWallets.firstOrNull { it.id == selectedWalletId }
                 ?.let(strings::localizedWalletName)
                 ?: strings.freeBalance
+
+            val activeExtrasCount = listOf(
+                note.isNotBlank(),
+                selectedTags.isNotEmpty(),
+                receiptImagePath != null,
+                voiceMemoPath != null || isRecordingAudio
+            ).count { it }
 
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -508,75 +525,91 @@ fun QuickExpenseScreen(
             ) {
                 MetaChip(
                     icon = PlozaIconCatalog.WalletSecondary,
-                    text = "${strings.originPrefix} : $originLabel",
-                    isHighlighted = true,
+                    text = originLabel,
+                    isHighlighted = selectedOriginVaultId != null,
                     onClick = { showOriginPicker = true }
                 )
                 MetaChip(
                     icon = PlozaIconCatalog.CalendarDay,
                     text = formatEpochDay(selectedDate, todayEpochDay, strings),
+                    isHighlighted = selectedDate != todayEpochDay,
                     onClick = { showDatePicker = true }
                 )
                 MetaChip(
-                    icon = PlozaIconCatalog.NavEntry,
-                    text = if (note.isBlank()) "+ Note" else note.take(14),
-                    isHighlighted = note.isNotBlank(),
-                    onClick = { showNoteDialog = true }
+                    icon = PlozaIconCatalog.Add,
+                    text = if (activeExtrasCount > 0) "${strings.moreOptionsLabel} ($activeExtrasCount)" else strings.moreOptionsLabel,
+                    isHighlighted = showAdvancedOptions || activeExtrasCount > 0,
+                    onClick = { showAdvancedOptions = !showAdvancedOptions }
                 )
-                MetaChip(
-                    icon = PlozaIconCatalog.Tag,
-                    text = if (selectedTags.isEmpty()) "+ ${strings.tagsLabel}" else selectedTags.joinToString(" ") { "#$it" },
-                    isHighlighted = selectedTags.isNotEmpty(),
-                    onClick = { showTagsDialog = true }
-                )
-                MetaChip(
-                    icon = PlozaIconCatalog.Camera,
-                    text = if (receiptImagePath == null) "+ ${strings.receiptPhotoLabel}" else "✓ ${strings.receiptPhotoLabel}",
-                    isHighlighted = receiptImagePath != null,
-                    onClick = { showReceiptDialog = true }
-                )
-                MetaChip(
-                    icon = if (isRecordingAudio) PlozaIconCatalog.Stop else PlozaIconCatalog.Mic,
-                    text = when {
-                        isRecordingAudio -> "Stop audio..."
-                        voiceMemoPath != null -> "✓ ${strings.voiceMemoLabel}"
-                        else -> "+ ${strings.voiceMemoLabel}"
-                    },
-                    isHighlighted = isRecordingAudio || voiceMemoPath != null,
-                    onClick = {
-                        if (isRecordingAudio) {
-                            voiceMemoPath = recorder.stopRecording()
-                            isRecordingAudio = false
-                        } else if (voiceMemoPath != null) {
-                            player.togglePlay(voiceMemoPath!!) { isPlayingAudio = false }
-                            isPlayingAudio = player.playingPath != null
-                        } else {
-                            val hasPerm = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.RECORD_AUDIO
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (hasPerm) {
-                                recorder.startRecording().onSuccess {
-                                    isRecordingAudio = true
-                                }.onFailure {
-                                    errorMsg = "Enregistrement vocal indisponible."
-                                }
+            }
+
+            if (showAdvancedOptions) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MetaChip(
+                        icon = PlozaIconCatalog.NavEntry,
+                        text = if (note.isBlank()) "+ Note" else note.take(14),
+                        isHighlighted = note.isNotBlank(),
+                        onClick = { showNoteDialog = true }
+                    )
+                    MetaChip(
+                        icon = PlozaIconCatalog.Tag,
+                        text = if (selectedTags.isEmpty()) "+ ${strings.tagsLabel}" else selectedTags.joinToString(" ") { "#$it" },
+                        isHighlighted = selectedTags.isNotEmpty(),
+                        onClick = { showTagsDialog = true }
+                    )
+                    MetaChip(
+                        icon = PlozaIconCatalog.Camera,
+                        text = if (receiptImagePath == null) "+ ${strings.receiptPhotoLabel}" else "✓ ${strings.receiptPhotoLabel}",
+                        isHighlighted = receiptImagePath != null,
+                        onClick = { showReceiptDialog = true }
+                    )
+                    MetaChip(
+                        icon = if (isRecordingAudio) PlozaIconCatalog.Stop else PlozaIconCatalog.Mic,
+                        text = when {
+                            isRecordingAudio -> "Stop audio..."
+                            voiceMemoPath != null -> "✓ ${strings.voiceMemoLabel}"
+                            else -> "+ ${strings.voiceMemoLabel}"
+                        },
+                        isHighlighted = isRecordingAudio || voiceMemoPath != null,
+                        onClick = {
+                            if (isRecordingAudio) {
+                                voiceMemoPath = recorder.stopRecording()
+                                isRecordingAudio = false
+                            } else if (voiceMemoPath != null) {
+                                player.togglePlay(voiceMemoPath!!) { isPlayingAudio = false }
+                                isPlayingAudio = player.playingPath != null
                             } else {
-                                requestAudioPerm.launch(Manifest.permission.RECORD_AUDIO)
+                                val hasPerm = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasPerm) {
+                                    recorder.startRecording().onSuccess {
+                                        isRecordingAudio = true
+                                    }.onFailure {
+                                        errorMsg = "Enregistrement vocal indisponible."
+                                    }
+                                } else {
+                                    requestAudioPerm.launch(Manifest.permission.RECORD_AUDIO)
+                                }
                             }
                         }
-                    }
-                )
-                if (voiceMemoPath != null && !isRecordingAudio) {
-                    MetaChip(
-                        icon = PlozaIconCatalog.Delete,
-                        text = "Suppr. audio",
-                        onClick = {
-                            player.stop()
-                            isPlayingAudio = false
-                            voiceMemoPath = null
-                        }
                     )
+                    if (voiceMemoPath != null && !isRecordingAudio) {
+                        MetaChip(
+                            icon = PlozaIconCatalog.Delete,
+                            text = "Suppr. audio",
+                            onClick = {
+                                player.stop()
+                                isPlayingAudio = false
+                                voiceMemoPath = null
+                            }
+                        )
+                    }
                 }
             }
 
@@ -615,7 +648,7 @@ fun QuickExpenseScreen(
 
             PlozaNumericKeypad(
                 showComma = true,
-                showOperators = true,
+                showOperators = showAdvancedOptions || hasMathOperator,
                 onDigit = { key ->
                     errorMsg = null
                     rawAmount = appendNumericKey(rawAmount, key)
