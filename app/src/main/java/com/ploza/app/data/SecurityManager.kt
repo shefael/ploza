@@ -42,6 +42,10 @@ interface SecurityPreferences {
     fun setIndicativeRateFcPerUsd(rate: Double)
     fun isAdConsentGranted(): Boolean
     fun setAdConsentGranted(granted: Boolean)
+    fun isAmountsMasked(): Boolean = false
+    fun setAmountsMasked(masked: Boolean) {}
+    fun isScreenPrivacyEnabled(): Boolean = true
+    fun setScreenPrivacyEnabled(enabled: Boolean) {}
     fun encryptBackupBytes(plainJson: String, password: String): ByteArray
     fun decryptBackupBytes(payloadBytes: ByteArray, password: String): String
 }
@@ -101,6 +105,12 @@ class SecurityManager(context: Context) : SecurityPreferences {
     override fun isAdConsentGranted(): Boolean = prefs.getBoolean(KEY_AD_CONSENT, false)
     override fun setAdConsentGranted(granted: Boolean) = prefs.edit().putBoolean(KEY_AD_CONSENT, granted).apply()
 
+    override fun isAmountsMasked(): Boolean = prefs.getBoolean(KEY_AMOUNTS_MASKED, false)
+    override fun setAmountsMasked(masked: Boolean) = prefs.edit().putBoolean(KEY_AMOUNTS_MASKED, masked).apply()
+
+    override fun isScreenPrivacyEnabled(): Boolean = prefs.getBoolean(KEY_SCREEN_PRIVACY, true)
+    override fun setScreenPrivacyEnabled(enabled: Boolean) = prefs.edit().putBoolean(KEY_SCREEN_PRIVACY, enabled).apply()
+
     override fun encryptBackupBytes(plainJson: String, password: String): ByteArray =
         BackupCryptoCodec.encrypt(plainJson, password)
 
@@ -119,6 +129,8 @@ class SecurityManager(context: Context) : SecurityPreferences {
         private const val KEY_RATE_ENABLED = "indicative_rate_enabled"
         private const val KEY_RATE_VALUE = "indicative_rate_fc_per_usd"
         private const val KEY_AD_CONSENT = "ad_consent"
+        private const val KEY_AMOUNTS_MASKED = "amounts_masked"
+        private const val KEY_SCREEN_PRIVACY = "screen_privacy_flag_secure"
         private const val PIN_ITERATIONS = 24_000
     }
 }

@@ -96,6 +96,7 @@ fun HomeBalancesScreen(
     onOpenPlanning: () -> Unit,
     onOpenHistory: () -> Unit,
     onZeroSpendToday: () -> Unit,
+    onToggleAmountsMasked: () -> Unit = {},
     onDeclareStartingMoney: (Long?, Long?, Long?, Long?) -> ValidationResult,
     onFreeBalanceAction: (Currency, Long, Boolean, String, String?) -> ValidationResult
 ) {
@@ -103,6 +104,7 @@ fun HomeBalancesScreen(
     var focusedCurrency by rememberSaveable { mutableStateOf(Currency.FC) }
     var freeDialogState by remember { mutableStateOf<Pair<Currency, Boolean>?>(null) }
     var showDeclareMoneyDialog by remember { mutableStateOf(false) }
+    val masked = state.amountsMasked
 
     val primarySummary = if (focusedCurrency == Currency.FC) state.fcSummary else state.usdSummary
     val secondarySummary = if (focusedCurrency == Currency.FC) state.usdSummary else state.fcSummary
@@ -132,15 +134,19 @@ fun HomeBalancesScreen(
         focusedCurrency,
         state.indicativeRateEnabled,
         state.indicativeRateFcPerUsd,
-        primarySummary.generalBalanceMinor
+        primarySummary.generalBalanceMinor,
+        masked
     ) {
         if (!state.indicativeRateEnabled || primarySummary.generalBalanceMinor == 0L || state.indicativeRateFcPerUsd <= 0.0) {
             null
+        } else if (masked) {
+            val targetCur = if (focusedCurrency == Currency.FC) Currency.USD else Currency.FC
+            "${strings.indicativeEquivalentPrefix} · ${MoneyFormatter.formatMasked(targetCur)}"
         } else if (focusedCurrency == Currency.FC) {
-            val eqUsd = (primarySummary.generalBalanceMinor / state.indicativeRateFcPerUsd).toLong()
+            val eqUsd = MoneyFormatter.convertIndicative(primarySummary.generalBalanceMinor, state.indicativeRateFcPerUsd, Currency.FC)
             "${strings.indicativeEquivalentPrefix} · ${MoneyFormatter.format(eqUsd, Currency.USD)}"
         } else {
-            val eqFc = (primarySummary.generalBalanceMinor * state.indicativeRateFcPerUsd).toLong()
+            val eqFc = MoneyFormatter.convertIndicative(primarySummary.generalBalanceMinor, state.indicativeRateFcPerUsd, Currency.USD)
             "${strings.indicativeEquivalentPrefix} · ${MoneyFormatter.format(eqFc, Currency.FC)}"
         }
     }
@@ -172,6 +178,13 @@ fun HomeBalancesScreen(
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onToggleAmountsMasked) {
+                    Icon(
+                        imageVector = if (masked) PlozaIconCatalog.Hidden else PlozaIconCatalog.Visible,
+                        contentDescription = "Masquer les montants",
+                        tint = c.textPrimary
+                    )
+                }
                 IconButton(onClick = onOpenHistory) {
                     Icon(
                         imageVector = PlozaIconCatalog.History,
@@ -186,6 +199,22 @@ fun HomeBalancesScreen(
                         tint = c.textPrimary
                     )
                 }
+            }
+        }
+
+        state.storeRecoveryNotice?.let { notice ->
+            PlozaCard(backgroundColor = c.warningContainer, borderColor = c.warning) {
+                Text(
+                    text = notice,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = c.warning
+                )
+                Spacer(Modifier.height(10.dp))
+                PlozaOutlineButton(
+                    text = strings.importEncryptedFileBtn,
+                    icon = PlozaIconCatalog.ImportFile,
+                    onClick = onOpenSettings
+                )
             }
         }
 
@@ -218,6 +247,7 @@ fun HomeBalancesScreen(
             selectedCurrency = focusedCurrency,
             onSelectCurrency = { focusedCurrency = it },
             strings = strings,
+            amountsMasked = masked,
             indicativeLabel = primaryIndicativeLabel,
             onFreeAction = { isDeposit -> freeDialogState = focusedCurrency to isDeposit },
             onGlobalWithdrawal = { onOpenArbitrage(focusedCurrency, null, "") },
@@ -230,6 +260,7 @@ fun HomeBalancesScreen(
         SecondaryCurrencySummaryStrip(
             summary = secondarySummary,
             strings = strings,
+            amountsMasked = masked,
             onClick = { focusedCurrency = secondarySummary.currency }
         )
 
@@ -485,7 +516,9 @@ fun HomeBalancesScreen(
                         }
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = if (entry.type == EntryType.WALLET_TRANSFER || entry.type == EntryType.VAULT_TRANSFER) {
+                            text = if (masked) {
+                                MoneyFormatter.formatMasked(entry.currency)
+                            } else if (entry.type == EntryType.WALLET_TRANSFER || entry.type == EntryType.VAULT_TRANSFER) {
                                 "⇄ ${MoneyFormatter.format(entry.amountMinor, entry.currency)}"
                             } else {
                                 MoneyFormatter.format(netDelta, entry.currency, showSign = true)
@@ -550,6 +583,7 @@ private fun HeroCurrencyBalanceCard(
     selectedCurrency: Currency,
     onSelectCurrency: (Currency) -> Unit,
     strings: PlozaStrings,
+    amountsMasked: Boolean,
     indicativeLabel: String?,
     onFreeAction: (Boolean) -> Unit,
     onGlobalWithdrawal: () -> Unit,
@@ -595,7 +629,8 @@ private fun HeroCurrencyBalanceCard(
 
         Spacer(Modifier.height(18.dp))
         Text(
-            text = MoneyFormatter.format(summary.generalBalanceMinor, summary.currency),
+            text = if (amountsMasked) MoneyFormatter.formatMasked(summary.currency)
+            else MoneyFormatter.format(summary.generalBalanceMinor, summary.currency),
             style = MaterialTheme.typography.displayLarge.copy(fontSize = 36.sp, lineHeight = 42.sp),
             color = c.textPrimary,
             maxLines = 1,
@@ -633,7 +668,8 @@ private fun HeroCurrencyBalanceCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = MoneyFormatter.format(summary.freeBalanceMinor, summary.currency),
+                    text = if (amountsMasked) MoneyFormatter.formatMasked(summary.currency)
+                    else MoneyFormatter.format(summary.freeBalanceMinor, summary.currency),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = c.textPrimary,
                     maxLines = 1,
@@ -659,7 +695,8 @@ private fun HeroCurrencyBalanceCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = MoneyFormatter.format(summary.reservedBalanceMinor, summary.currency),
+                    text = if (amountsMasked) MoneyFormatter.formatMasked(summary.currency)
+                    else MoneyFormatter.format(summary.reservedBalanceMinor, summary.currency),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = c.textPrimary,
                     maxLines = 1,
@@ -699,8 +736,9 @@ private fun HeroCurrencyBalanceCard(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         summary.walletBalances.forEach { wb ->
+                            val wAmt = if (amountsMasked) "••••" else MoneyFormatter.formatBare(wb.balanceMinor)
                             StatusChip(
-                                text = "${strings.localizedWalletName(wb.wallet)} · ${MoneyFormatter.formatBare(wb.balanceMinor)}",
+                                text = "${strings.localizedWalletName(wb.wallet)} · $wAmt",
                                 tone = StatusTone.NEUTRAL,
                                 icon = PlozaIconCatalog.resolve(wb.wallet.iconKey),
                                 onClick = onOpenWallets
@@ -715,8 +753,9 @@ private fun HeroCurrencyBalanceCard(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         summary.vaultBalances.forEach { item ->
+                            val vAmt = if (amountsMasked) "••••" else MoneyFormatter.formatBare(item.balanceMinor)
                             StatusChip(
-                                text = "${item.vault.name} · ${MoneyFormatter.formatBare(item.balanceMinor)}",
+                                text = "${item.vault.name} · $vAmt",
                                 tone = StatusTone.ACCENT,
                                 icon = PlozaIconCatalog.resolve(item.vault.iconKey),
                                 onClick = { onOpenVault(item.vault.id) }
@@ -758,9 +797,15 @@ private fun HeroCurrencyBalanceCard(
 private fun SecondaryCurrencySummaryStrip(
     summary: CurrencyBalanceSummary,
     strings: PlozaStrings,
+    amountsMasked: Boolean,
     onClick: () -> Unit
 ) {
     val c = PlozaTheme.colors
+    val freeText = if (amountsMasked) MoneyFormatter.formatMasked(summary.currency)
+    else MoneyFormatter.format(summary.freeBalanceMinor, summary.currency)
+    val totalText = if (amountsMasked) MoneyFormatter.formatMasked(summary.currency)
+    else MoneyFormatter.format(summary.generalBalanceMinor, summary.currency)
+
     PlozaCard(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
         onClick = onClick
@@ -785,14 +830,14 @@ private fun SecondaryCurrencySummaryStrip(
                 }
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text = "${strings.freeBalance} : ${MoneyFormatter.format(summary.freeBalanceMinor, summary.currency)}",
+                    text = "${strings.freeBalance} : $freeText",
                     style = MaterialTheme.typography.labelMedium,
                     color = c.textSecondary
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = MoneyFormatter.format(summary.generalBalanceMinor, summary.currency),
+                    text = totalText,
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = c.textPrimary
                 )

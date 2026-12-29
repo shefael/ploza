@@ -24,11 +24,13 @@ import com.ploza.app.domain.NotificationType
 import com.ploza.app.domain.PlannedExpense
 import com.ploza.app.domain.PlannedStatus
 import com.ploza.app.domain.PlozaLedgerEngine
+import com.ploza.app.domain.PlozaScheduleEngine
 import com.ploza.app.domain.PlozaVaultSnapshot
 import com.ploza.app.domain.QuickTemplate
 import com.ploza.app.domain.ReconciliationRecord
 import com.ploza.app.domain.Recurrence
 import com.ploza.app.domain.ResolutionPath
+import com.ploza.app.domain.ScheduleRule
 import com.ploza.app.domain.ThemeMode
 import com.ploza.app.domain.ValidationResult
 import com.ploza.app.domain.Vault
@@ -46,8 +48,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.time.LocalDate
 import java.util.UUID
 
@@ -63,6 +67,9 @@ data class PlozaAppState(
     val indicativeRateEnabled: Boolean = false,
     val indicativeRateFcPerUsd: Double = 2850.0,
     val adConsentGranted: Boolean = false,
+    val amountsMasked: Boolean = false,
+    val screenPrivacyEnabled: Boolean = true,
+    val storeRecoveryNotice: String? = null,
     val entries: List<LedgerEntry> = emptyList(),
     val vaults: List<Vault> = emptyList(),
     val milestones: List<VaultMilestone> = emptyList(),
@@ -97,6 +104,11 @@ class PlozaRepository(
     private val clockMillis: () -> Long = { System.currentTimeMillis() }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val snapshotLock = Any()
+    private val persistMutex = Mutex()
+
+    @Volatile
+    private var memorySnapshot: PlozaVaultSnapshot? = null
 
     private val _state = MutableStateFlow(PlozaAppState())
     val state: StateFlow<PlozaAppState> = _state.asStateFlow()
@@ -107,7 +119,12 @@ class PlozaRepository(
     init {
         scope.launch {
             val snap = store.load()
-            publishSnapshot(snap, unlockIfNoPin = true, banner = null)
+            synchronized(snapshotLock) {
+                if (memorySnapshot == null) {
+                    memorySnapshot = snap
+                    publishSnapshot(snap, unlockIfNoPin = true, banner = store.lastRecoveryNotice)
+                }
+            }
         }
     }
 
@@ -115,10 +132,20 @@ class PlozaRepository(
 
     suspend fun awaitInitialized(): PlozaAppState {
         val snap = store.load()
-        if (!_state.value.isInitialized) {
-            publishSnapshot(snap, unlockIfNoPin = true, banner = null)
+        synchronized(snapshotLock) {
+            if (memorySnapshot == null || !_state.value.isInitialized) {
+                memorySnapshot = snap
+                publishSnapshot(snap, unlockIfNoPin = true, banner = store.lastRecoveryNotice)
+            }
         }
         return _state.value
+    }
+
+    suspend fun flushPendingWrites() {
+        val snap = synchronized(snapshotLock) { memorySnapshot } ?: return
+        persistMutex.withLock {
+            store.replaceAll(snap)
+        }
     }
 
     fun defaultWalletId(currency: Currency, snapshotWallets: List<WalletAccount> = _state.value.wallets): String? =
@@ -178,6 +205,9 @@ class PlozaRepository(
             indicativeRateEnabled = security.isIndicativeRateEnabled(),
             indicativeRateFcPerUsd = security.getIndicativeRateFcPerUsd(),
             adConsentGranted = security.isAdConsentGranted(),
+            amountsMasked = security.isAmountsMasked(),
+            screenPrivacyEnabled = security.isScreenPrivacyEnabled(),
+            storeRecoveryNotice = store.lastRecoveryNotice,
             entries = entries,
             vaults = vaults,
             milestones = snapshot.milestones,
@@ -200,14 +230,27 @@ class PlozaRepository(
         )
     }
 
+    /**
+     * V3 : Mutation instantanée en mémoire (< 0,2 ms sur le thread appelant, ZÉRO runBlocking I/O)
+     * suivie d'une persistance chiffrée séquentielle sur ioDispatcher.
+     */
     private fun mutateStoreSync(
         banner: String? = null,
         forceUnlocked: Boolean? = null,
         transform: (PlozaVaultSnapshot) -> PlozaVaultSnapshot
     ) {
-        runBlocking(ioDispatcher) {
-            val updated = store.update(transform)
+        val nextSnapshot = synchronized(snapshotLock) {
+            val base = memorySnapshot ?: EncryptedLocalStore.createSeededSnapshot()
+            val updated = EncryptedLocalStore.normalizeSnapshot(transform(base))
+            memorySnapshot = updated
             publishSnapshot(updated, forceUnlocked = forceUnlocked, banner = banner)
+            updated
+        }
+        scope.launch {
+            persistMutex.withLock {
+                val latest = synchronized(snapshotLock) { memorySnapshot } ?: nextSnapshot
+                store.replaceAll(latest)
+            }
         }
     }
 
@@ -397,7 +440,7 @@ class PlozaRepository(
         val dst = curState.wallets.firstOrNull { it.id == destinationWalletId && !it.isArchived }
             ?: return ValidationResult.error("Portefeuille destination introuvable.")
         if (src.currency != dst.currency) {
-            return ValidationResult.error("Transfert limité à la même devise (RG01).")
+            return ValidationResult.error("Le transfert n'est possible qu'entre portefeuilles de même devise.")
         }
         if (src.id == dst.id) {
             return ValidationResult.error("Sélectionnez deux portefeuilles différents.")
@@ -688,6 +731,7 @@ class PlozaRepository(
      */
     suspend fun exportCsvBytes(): Result<ByteArray> = withContext(ioDispatcher) {
         runCatching {
+            flushPendingWrites()
             val snap = store.load()
             val csv = PlozaLedgerEngine.exportEntriesToCsv(
                 entries = snap.entries,
@@ -698,6 +742,16 @@ class PlozaRepository(
             )
             csv.toByteArray(Charsets.UTF_8)
         }
+    }
+
+    fun setAmountsMasked(masked: Boolean) {
+        security.setAmountsMasked(masked)
+        _state.value = _state.value.copy(amountsMasked = masked)
+    }
+
+    fun setScreenPrivacyEnabled(enabled: Boolean) {
+        security.setScreenPrivacyEnabled(enabled)
+        _state.value = _state.value.copy(screenPrivacyEnabled = enabled)
     }
 
     fun changePin(currentPin: String, newPin: String): ValidationResult {
@@ -815,7 +869,7 @@ class PlozaRepository(
             val vault = curState.vaults.firstOrNull { it.id == originVaultId && !it.isArchived }
                 ?: return ValidationResult.error("Coffre d'origine introuvable ou archivé.")
             if (vault.currency != currency) {
-                return ValidationResult.error("Le coffre « ${vault.name} » est en ${vault.currency.code} (RG01).")
+                return ValidationResult.error("Le coffre « ${vault.name} » est en ${vault.currency.code}.")
             }
             val vaultBal = PlozaLedgerEngine.computeVaultBalance(vault.id, curState.entries)
             if (amountMinor > vaultBal) {
@@ -825,7 +879,7 @@ class PlozaRepository(
             val summary = if (currency == Currency.USD) curState.usdSummary else curState.fcSummary
             if (amountMinor > summary.freeBalanceMinor && summary.vaultBalances.any { !it.vault.isArchived && it.balanceMinor > 0L }) {
                 return ValidationResult.needArbitrage(
-                    "Solde libre ${currency.code} insuffisant : désignation du/des coffre(s) requise (RG06)."
+                    "Solde libre ${currency.code} insuffisant : choisissez le ou les coffres à solliciter."
                 )
             }
         }
@@ -894,7 +948,7 @@ class PlozaRepository(
     ): ValidationResult {
         val today = todayEpochDay()
         if (!PlozaLedgerEngine.canModifyEntry(original, today)) {
-            return ValidationResult.error("Modification limitée aux 7 derniers jours (F06).")
+            return ValidationResult.error("Modification limitée aux 7 derniers jours.")
         }
         val check = if (original.type == EntryType.EXPENSE) {
             PlozaLedgerEngine.validateExpense(newAmountMinor, newCategoryOrSourceName, newDateEpochDay, today)
@@ -907,7 +961,7 @@ class PlozaRepository(
             val v = _state.value.vaults.firstOrNull { it.id == newVaultId && !it.isArchived }
                 ?: return ValidationResult.error("Coffre introuvable.")
             if (v.currency != newCurrency) {
-                return ValidationResult.error("Coffre en ${v.currency.code}, opération en ${newCurrency.code} (RG01).")
+                return ValidationResult.error("Coffre en ${v.currency.code}, opération en ${newCurrency.code}.")
             }
         }
 
@@ -962,13 +1016,28 @@ class PlozaRepository(
             )
         }
 
-        mutateStoreSync(banner = "Saisie modifiée (écriture inverse + nouvelle écriture journalisée).") { snap ->
+        mutateStoreSync(banner = "Saisie modifiée.") { snap ->
             val updatedOld = snap.entries.map {
                 if (it.id == original.id) it.copy(isReversed = true, replacedByEntryId = replacementId) else it
             }
             snap.copy(entries = listOf(replacement, reversal) + updatedOld)
         }
+        // Nettoyage sur disque si l'ancien mémo vocal ou reçu a été supprimé/remplacé et n'est plus référencé
+        cleanupOrphanedMediaPath(original.voiceMemoPath, newVoiceMemoPath)
+        cleanupOrphanedMediaPath(original.receiptImagePath, newReceiptImagePath)
         return ValidationResult.ok()
+    }
+
+    private fun cleanupOrphanedMediaPath(oldPath: String?, newPath: String?) {
+        if (oldPath.isNullOrBlank() || oldPath == newPath) return
+        val stillUsed = _state.value.entries.any {
+            !it.isReversed && (it.voiceMemoPath == oldPath || it.receiptImagePath == oldPath)
+        }
+        if (!stillUsed) {
+            scope.launch {
+                runCatching { File(oldPath).takeIf { it.exists() }?.delete() }
+            }
+        }
     }
 
     /**
@@ -994,7 +1063,7 @@ class PlozaRepository(
                 val vault = curState.vaults.firstOrNull { it.id == draft.originVaultId && !it.isArchived }
                     ?: return ValidationResult.error("Ligne ${idx + 1} : coffre introuvable.")
                 if (vault.currency != draft.currency) {
-                    return ValidationResult.error("Ligne ${idx + 1} : devise du coffre incompatible (RG01).")
+                    return ValidationResult.error("Ligne ${idx + 1} : devise du coffre incompatible.")
                 }
                 val avail = runningVaults[vault.id] ?: 0L
                 if (draft.amountMinor > avail) {
@@ -1008,7 +1077,7 @@ class PlozaRepository(
                 }
                 if (draft.amountMinor > freeAvail && hasFundedVaults) {
                     return ValidationResult.needArbitrage(
-                        "Solde libre ${draft.currency.code} dépassé sur le lot : arbitrage coffre(s) requis (RG06)."
+                        "Solde libre ${draft.currency.code} dépassé sur le lot : arbitrage coffre(s) requis."
                     )
                 }
                 runningFree[draft.currency] = freeAvail - draft.amountMinor
@@ -1070,7 +1139,7 @@ class PlozaRepository(
             destVault = _state.value.vaults.firstOrNull { it.id == destinationVaultId && !it.isArchived }
                 ?: return ValidationResult.error("Coffre de destination introuvable.")
             if (destVault.currency != currency) {
-                return ValidationResult.error("Le coffre « ${destVault.name} » est en ${destVault.currency.code} (RG01).")
+                return ValidationResult.error("Le coffre « ${destVault.name} » est en ${destVault.currency.code}.")
             }
             prevVaultBal = PlozaLedgerEngine.computeVaultBalance(destVault.id, _state.value.entries)
         }
@@ -1120,7 +1189,7 @@ class PlozaRepository(
             if (amountMinor > summary.freeBalanceMinor) {
                 return if (summary.vaultBalances.any { !it.vault.isArchived && it.balanceMinor > 0L }) {
                     ValidationResult.needArbitrage(
-                        "Montant supérieur au solde libre : utilisez le retrait global avec désignation des coffres (F04.6)."
+                        "Montant supérieur au solde libre : utilisez le retrait global avec désignation des coffres."
                     )
                 } else {
                     ValidationResult.error("Solde libre insuffisant.")
@@ -1149,7 +1218,8 @@ class PlozaRepository(
     }
 
     /**
-     * F04.1 / F04.2 : Création d'un coffre.
+     * F04.1 / F04.2 + V3 : Création d'un coffre avec support du calendrier libre (jusqu'à 10 ans)
+     * et des règles avancées (multi-occurrences/jour, jours de semaine, occurrences mensuelles ciblées).
      */
     fun createVault(
         name: String,
@@ -1157,11 +1227,17 @@ class PlozaRepository(
         targetMinor: Long?,
         deadlineEpochDay: Long?,
         rhythm: DepositRhythm,
-        iconKey: String = "savings"
+        iconKey: String = "savings",
+        scheduleRule: ScheduleRule? = null
     ): ValidationResult {
         if (name.isBlank()) return ValidationResult.error("Nom du coffre obligatoire.")
+        if (targetMinor != null && targetMinor > MoneyFormatter.MAX_AMOUNT_MINOR) {
+            return ValidationResult.error("Montant cible hors limite autorisée.")
+        }
+        val today = todayEpochDay()
         val lang = _state.value.language
-        val vault = Vault(
+        val normRule = scheduleRule?.let { PlozaScheduleEngine.normalizeRule(it, today) }
+        val draftVault = Vault(
             id = UUID.randomUUID().toString(),
             name = name.trim(),
             currency = currency,
@@ -1170,9 +1246,11 @@ class PlozaRepository(
             rhythm = rhythm,
             iconKey = iconKey,
             isArchived = false,
-            createdAtMillis = clockMillis()
+            createdAtMillis = clockMillis(),
+            scheduleRule = normRule
         )
-        val milestones = PlozaLedgerEngine.generateInitialMilestones(vault, todayEpochDay(), lang)
+        val (totalCount, milestones) = PlozaScheduleEngine.buildMilestonesForVault(draftVault, today, lang)
+        val vault = draftVault.copy(totalPlannedOccurrences = totalCount.takeIf { it > 0 })
         mutateStoreSync(banner = "Coffre « ${vault.name} » créé.") { snap ->
             snap.copy(
                 vaults = listOf(vault) + snap.vaults,
@@ -1187,49 +1265,64 @@ class PlozaRepository(
         newName: String,
         newTargetMinor: Long?,
         newDeadlineEpochDay: Long?,
-        newRhythm: DepositRhythm
+        newRhythm: DepositRhythm,
+        newScheduleRule: ScheduleRule? = vault.scheduleRule
     ): ValidationResult {
         if (newName.isBlank()) return ValidationResult.error("Nom du coffre obligatoire.")
-        val updated = vault.copy(
+        if (newTargetMinor != null && newTargetMinor > MoneyFormatter.MAX_AMOUNT_MINOR) {
+            return ValidationResult.error("Montant cible hors limite autorisée.")
+        }
+        val today = todayEpochDay()
+        val lang = _state.value.language
+        val normRule = newScheduleRule?.let { PlozaScheduleEngine.normalizeRule(it, today) }
+        val baseUpdated = vault.copy(
             name = newName.trim(),
             targetMinor = newTargetMinor?.takeIf { it > 0L },
             deadlineEpochDay = newDeadlineEpochDay,
-            rhythm = newRhythm
+            rhythm = newRhythm,
+            scheduleRule = normRule
         )
-        val today = todayEpochDay()
-        val lang = _state.value.language
 
-        mutateStoreSync(banner = "Coffre « ${updated.name} » mis à jour.") { snap ->
-            val updatedVaults = snap.vaults.map { if (it.id == vault.id) updated else it }
+        mutateStoreSync(banner = "Coffre « ${baseUpdated.name} » mis à jour.") { snap ->
             val scheduleChanged =
-                updated.rhythm != vault.rhythm ||
-                    updated.deadlineEpochDay != vault.deadlineEpochDay ||
-                    updated.targetMinor != vault.targetMinor
+                baseUpdated.rhythm != vault.rhythm ||
+                    baseUpdated.scheduleRule != vault.scheduleRule ||
+                    baseUpdated.deadlineEpochDay != vault.deadlineEpochDay ||
+                    baseUpdated.targetMinor != vault.targetMinor
 
-            val nextMilestones = if (!scheduleChanged) {
-                snap.milestones
+            if (!scheduleChanged) {
+                snap.copy(vaults = snap.vaults.map { if (it.id == vault.id) baseUpdated else it })
             } else {
                 val kept = snap.milestones.filter {
                     it.vaultId != vault.id || it.status != MilestoneStatus.UPCOMING
                 }
+                val keptForVault = kept.count { it.vaultId == vault.id }
                 val currentBal = PlozaLedgerEngine.computeVaultBalance(vault.id, snap.entries)
-                val remainingTarget = ((updated.targetMinor ?: 0L) - currentBal).coerceAtLeast(0L)
-                val regenerated = if (remainingTarget > 0L && updated.deadlineEpochDay != null && updated.deadlineEpochDay >= today) {
-                    val keptForVault = kept.count { it.vaultId == vault.id }
-                    val prefix = stringsFor(lang).rhythmLabel(updated.rhythm)
-                    PlozaLedgerEngine.generateInitialMilestones(
-                        vault = updated.copy(targetMinor = remainingTarget),
+                val remainingTarget = ((baseUpdated.targetMinor ?: 0L) - currentBal).coerceAtLeast(0L)
+                val (genTotal, rawRegenerated) = if (remainingTarget > 0L && baseUpdated.deadlineEpochDay != null && baseUpdated.deadlineEpochDay >= today) {
+                    PlozaScheduleEngine.buildMilestonesForVault(
+                        vault = baseUpdated.copy(targetMinor = remainingTarget),
                         startEpochDay = today,
                         language = lang
-                    ).mapIndexed { idx, ms ->
-                        val seq = keptForVault + idx + 1
-                        ms.copy(sequenceIndex = seq, label = "$prefix $seq")
-                    }
-                } else emptyList()
-                kept + regenerated
-            }
+                    )
+                } else (0 to emptyList())
 
-            snap.copy(vaults = updatedVaults, milestones = nextMilestones)
+                val prefix = stringsFor(lang).rhythmLabel(baseUpdated.rhythm)
+                val regenerated = rawRegenerated.mapIndexed { idx, ms ->
+                    val seq = keptForVault + idx + 1
+                    val label = if ((baseUpdated.scheduleRule?.occurrencesPerDay ?: 1) > 1) {
+                        "Dépôt $seq (${ms.occurrenceInDay}/${baseUpdated.scheduleRule?.occurrencesPerDay})"
+                    } else "$prefix $seq"
+                    ms.copy(sequenceIndex = seq, label = label)
+                }
+                val finalVault = baseUpdated.copy(
+                    totalPlannedOccurrences = (keptForVault + genTotal).takeIf { it > 0 }
+                )
+                snap.copy(
+                    vaults = snap.vaults.map { if (it.id == vault.id) finalVault else it },
+                    milestones = kept + regenerated
+                )
+            }
         }
         return ValidationResult.ok()
     }
@@ -1246,6 +1339,7 @@ class PlozaRepository(
         val prevBalance = PlozaLedgerEngine.computeVaultBalance(vault.id, _state.value.entries)
         val today = todayEpochDay()
         val now = clockMillis()
+        val lang = _state.value.language
 
         mutateStoreSync(banner = "Dépôt « ${milestone.label} » validé.") { snap ->
             val updatedMilestones = snap.milestones.map { ms ->
@@ -1270,9 +1364,19 @@ class PlozaRepository(
                 dateEpochDay = today,
                 createdAtMillis = now
             )
+            val nextEntries = listOf(entry) + snap.entries
+            val vaultNewBal = PlozaLedgerEngine.computeVaultBalance(vault.id, nextEntries)
+            val remainingTarget = ((vault.targetMinor ?: 0L) - vaultNewBal).coerceAtLeast(0L)
+            val vaultMs = updatedMilestones.filter { it.vaultId == vault.id }
+            val replenished = PlozaScheduleEngine.replenishMilestonesWindowIfNeeded(
+                vault = vault,
+                existingVaultMilestones = vaultMs,
+                remainingTargetMinor = remainingTarget,
+                language = lang
+            )
             snap.copy(
-                milestones = updatedMilestones,
-                entries = listOf(entry) + snap.entries
+                milestones = updatedMilestones + replenished,
+                entries = nextEntries
             )
         }
         maybeNotifyGoalReached(vault, prevBalance)
@@ -1330,7 +1434,7 @@ class PlozaRepository(
     ): ValidationResult {
         if (amountMinor <= 0L) return ValidationResult.error("Montant supérieur à zéro requis.")
         if (sourceVault.currency != destinationVault.currency) {
-            return ValidationResult.error("Les deux coffres doivent être dans la même devise (RG01).")
+            return ValidationResult.error("Les deux coffres doivent être dans la même devise.")
         }
         if (sourceVault.id == destinationVault.id) {
             return ValidationResult.error("Sélectionnez un coffre de destination différent.")
@@ -1510,7 +1614,7 @@ class PlozaRepository(
         val now = clockMillis()
         val reversal = PlozaLedgerEngine.buildReversalEntry(entry, now, today)
 
-        mutateStoreSync(banner = "Écriture inverse enregistrée (RG09).") { snap ->
+        mutateStoreSync(banner = "Écriture annulée.") { snap ->
             val updatedEntries = snap.entries.map {
                 if (it.id == entry.id) it.copy(isReversed = true) else it
             }
@@ -1542,17 +1646,23 @@ class PlozaRepository(
         categoryId: String?,
         categoryName: String,
         recurrence: Recurrence,
-        linkedVaultId: String?
+        linkedVaultId: String?,
+        scheduleRule: ScheduleRule? = null
     ): ValidationResult {
         if (label.isBlank()) return ValidationResult.error("Libellé obligatoire.")
         if (amountMinor <= 0L) return ValidationResult.error("Montant supérieur à zéro requis.")
+        if (amountMinor > MoneyFormatter.MAX_AMOUNT_MINOR) return ValidationResult.error("Montant hors limite autorisée.")
         if (linkedVaultId != null) {
             val v = _state.value.vaults.firstOrNull { it.id == linkedVaultId && !it.isArchived }
                 ?: return ValidationResult.error("Coffre lié introuvable.")
             if (v.currency != currency) {
-                return ValidationResult.error("Coffre lié d'une autre devise (RG01).")
+                return ValidationResult.error("Le coffre lié est dans une autre devise.")
             }
         }
+        val anchorDom = if (recurrence == Recurrence.MONTHLY || scheduleRule?.anchorDayOfMonth != null) {
+            scheduleRule?.anchorDayOfMonth ?: runCatching { LocalDate.ofEpochDay(dueEpochDay).dayOfMonth }.getOrNull()
+        } else null
+        val normRule = scheduleRule?.let { PlozaScheduleEngine.normalizeRule(it, dueEpochDay) }
         val item = PlannedExpense(
             id = UUID.randomUUID().toString(),
             label = label.trim(),
@@ -1564,9 +1674,11 @@ class PlozaRepository(
             recurrence = recurrence,
             linkedVaultId = linkedVaultId,
             status = PlannedStatus.PENDING,
-            createdAtMillis = clockMillis()
+            createdAtMillis = clockMillis(),
+            scheduleRule = normRule,
+            anchorDayOfMonth = anchorDom
         )
-        mutateStoreSync(banner = "Dépense planifiée ajoutée (aucun impact solde).") { snap ->
+        mutateStoreSync(banner = "Dépense planifiée ajoutée.") { snap ->
             snap.copy(plannedExpenses = (snap.plannedExpenses + item).sortedBy { it.dueEpochDay })
         }
         return ValidationResult.ok()
@@ -1581,7 +1693,7 @@ class PlozaRepository(
             val vault = curState.vaults.firstOrNull { it.id == item.linkedVaultId && !it.isArchived }
                 ?: return ValidationResult.error("Coffre lié introuvable ou archivé.")
             if (vault.currency != item.currency) {
-                return ValidationResult.error("Coffre lié en ${vault.currency.code} (RG01).")
+                return ValidationResult.error("Coffre lié en ${vault.currency.code}.")
             }
             val bal = PlozaLedgerEngine.computeVaultBalance(vault.id, curState.entries)
             if (item.amountMinor > bal) {
@@ -1591,7 +1703,7 @@ class PlozaRepository(
             val summary = if (item.currency == Currency.USD) curState.usdSummary else curState.fcSummary
             if (item.amountMinor > summary.freeBalanceMinor && summary.vaultBalances.any { !it.vault.isArchived && it.balanceMinor > 0L }) {
                 return ValidationResult.needArbitrage(
-                    "Solde libre ${item.currency.code} insuffisant pour confirmer « ${item.label} » : arbitrage coffre(s) requis (RG06)."
+                    "Solde libre ${item.currency.code} insuffisant pour confirmer « ${item.label} » : arbitrage coffre(s) requis."
                 )
             }
         }
@@ -1633,11 +1745,13 @@ class PlozaRepository(
             if (it.id == confirmedId) it.copy(status = PlannedStatus.CONFIRMED, confirmedAtEpochDay = today) else it
         }.toMutableList()
 
-        val nextDue = when (target.recurrence) {
-            Recurrence.ONCE -> null
-            Recurrence.WEEKLY -> maxOf(today, target.dueEpochDay) + 7L
-            Recurrence.MONTHLY -> LocalDate.ofEpochDay(maxOf(today, target.dueEpochDay)).plusMonths(1).toEpochDay()
-        }
+        val baseEpoch = maxOf(today, target.dueEpochDay)
+        val nextDue = PlozaScheduleEngine.nextPlannedOccurrenceAfter(
+            referenceEpochDay = baseEpoch,
+            recurrence = target.recurrence,
+            scheduleRule = target.scheduleRule,
+            anchorDayOfMonth = target.anchorDayOfMonth
+        )
         if (nextDue != null) {
             updated.add(
                 target.copy(
@@ -1778,7 +1892,7 @@ class PlozaRepository(
 
     fun deleteUnusedCategoryOrSource(item: CategoryOrSource): ValidationResult {
         if (item.usageCount > 0) {
-            return ValidationResult.error("Élément utilisé : masquage uniquement afin de préserver l'historique (F11).")
+            return ValidationResult.error("Élément déjà utilisé : masquez-le plutôt afin de préserver l'historique.")
         }
         mutateStoreSync(banner = "« ${item.name} » supprimé.") { snap ->
             snap.copy(categoriesAndSources = snap.categoriesAndSources.filterNot { it.id == item.id })
@@ -1792,6 +1906,7 @@ class PlozaRepository(
     suspend fun exportEncryptedBackupBytes(password: String): Result<ByteArray> =
         withContext(ioDispatcher) {
             runCatching {
+                flushPendingWrites()
                 val snap = store.load()
                 val json = store.serializePlainJson(snap)
                 security.encryptBackupBytes(json, password)
@@ -1803,8 +1918,13 @@ class PlozaRepository(
             runCatching {
                 val plainJson = security.decryptBackupBytes(encryptedBytes, password)
                 val restored = store.deserializePlainJson(plainJson)
-                store.replaceAll(restored)
-                publishSnapshot(restored, banner = "Fichier de sauvegarde restauré avec succès.")
+                persistMutex.withLock {
+                    store.replaceAll(restored)
+                }
+                synchronized(snapshotLock) {
+                    memorySnapshot = restored
+                    publishSnapshot(restored, banner = "Fichier de sauvegarde restauré avec succès.")
+                }
                 scheduleNotificationsIfContext()
             }
         }

@@ -12,15 +12,19 @@ import com.ploza.app.domain.Currency
 import com.ploza.app.domain.DebtKind
 import com.ploza.app.domain.DebtStatus
 import com.ploza.app.domain.DepositRhythm
+import com.ploza.app.domain.DurationUnit
 import com.ploza.app.domain.EntryType
 import com.ploza.app.domain.ItemKind
 import com.ploza.app.domain.LedgerEntry
 import com.ploza.app.domain.MilestoneStatus
 import com.ploza.app.domain.MoneyFormatter
 import com.ploza.app.domain.PlozaLedgerEngine
+import com.ploza.app.domain.PlozaScheduleEngine
 import com.ploza.app.domain.Recurrence
 import com.ploza.app.domain.ReportPeriod
 import com.ploza.app.domain.ResolutionPath
+import com.ploza.app.domain.ScheduleFrequency
+import com.ploza.app.domain.ScheduleRule
 import com.ploza.app.domain.ThemeMode
 import com.ploza.app.domain.Vault
 import com.ploza.app.domain.VaultMilestone
@@ -514,5 +518,154 @@ class PlozaLedgerEngineTest {
         val csvText = String(csvBytes, Charsets.UTF_8)
         assertTrue(csvText.startsWith("\uFEFFDate,Currency,Type"))
         assertTrue(csvText.contains("#famille"))
+    }
+
+    @Test
+    fun v3_flexibleSchedules_tenYearHorizon_multiPerDay_weekdays_leapYears_andSchemaV4() = runBlocking {
+        // 1. Horizon libre 5 ans et 10 ans sans troncature à 120 échéances
+        val start2027 = LocalDate.of(2027, 1, 1).toEpochDay()
+        val fiveYearsEnd = PlozaScheduleEngine.computeDeadlineEpochDay(start2027, 5, DurationUnit.YEARS)
+        val tenYearsEnd = PlozaScheduleEngine.computeDeadlineEpochDay(start2027, 10, DurationUnit.YEARS)
+        assertEquals(LocalDate.of(2032, 1, 1).toEpochDay(), fiveYearsEnd)
+        assertEquals(LocalDate.of(2037, 1, 1).toEpochDay(), tenYearsEnd)
+
+        val dailyRule = ScheduleRule(frequency = ScheduleFrequency.DAILY, occurrencesPerDay = 1)
+        val fiveYearDailyCount = PlozaScheduleEngine.countTotalOccurrences(start2027, fiveYearsEnd, dailyRule)
+        // 2027..2031 inclut 2028 bissextile => 365*4 + 366 = 1826 jours exacts (> 120 !)
+        assertEquals(1826, fiveYearDailyCount)
+
+        // 2. Multi-occurrences par jour : 3 dépôts / jour pendant 10 jours = 30 occurrences exactes
+        val threePerDayRule = ScheduleRule(frequency = ScheduleFrequency.DAILY, occurrencesPerDay = 3)
+        val tenDaysEnd = PlozaScheduleEngine.computeDeadlineEpochDay(start2027, 10, DurationUnit.DAYS)
+        val (total3x, slots3x) = PlozaScheduleEngine.generateOccurrenceSlots(start2027, tenDaysEnd, threePerDayRule)
+        assertEquals(30, total3x)
+        assertEquals(30, slots3x.size)
+        assertEquals(listOf(1, 2, 3), slots3x.take(3).map { it.occurrenceInDay })
+
+        // 3. Uniquement Lundis (1) et Mardis (2) sur 2 semaines
+        val monTueRule = ScheduleRule(
+            frequency = ScheduleFrequency.WEEKLY_DAYS,
+            daysOfWeek = listOf(1, 2)
+        )
+        val twoWeeksEnd = PlozaScheduleEngine.computeDeadlineEpochDay(start2027, 2, DurationUnit.WEEKS)
+        val monTueDays = PlozaScheduleEngine.generateEligibleEpochDays(start2027, twoWeeksEnd, monTueRule)
+        assertEquals(4, monTueDays.size)
+        assertTrue(monTueDays.all { LocalDate.ofEpochDay(it).dayOfWeek.value in setOf(1, 2) })
+
+        // 4. Les 4 premiers samedis du mois (sur 3 mois = 12 occurrences, tous des samedis)
+        val fourSaturdaysRule = ScheduleRule(
+            frequency = ScheduleFrequency.MONTHLY_WEEKDAYS,
+            daysOfWeek = listOf(6),
+            monthlyWeekOrdinals = listOf(1, 2, 3, 4)
+        )
+        val threeMonthsEnd = LocalDate.of(2027, 3, 31).toEpochDay()
+        val satDays = PlozaScheduleEngine.generateEligibleEpochDays(start2027, threeMonthsEnd, fourSaturdaysRule)
+        assertEquals(12, satDays.size)
+        assertTrue(satDays.all { LocalDate.ofEpochDay(it).dayOfWeek.value == 6 })
+
+        // 5. Fins de mois (31) et années bissextiles (2028) sans dérive vers le 28
+        val jan31NonLeap = LocalDate.of(2027, 1, 31).toEpochDay()
+        val feb2027 = PlozaScheduleEngine.nextPlannedOccurrenceAfter(jan31NonLeap, Recurrence.MONTHLY, anchorDayOfMonth = 31)
+        assertEquals(LocalDate.of(2027, 2, 28).toEpochDay(), feb2027)
+        val mar2027 = PlozaScheduleEngine.nextPlannedOccurrenceAfter(feb2027!!, Recurrence.MONTHLY, anchorDayOfMonth = 31)
+        assertEquals(LocalDate.of(2027, 3, 31).toEpochDay(), mar2027)
+        val apr2027 = PlozaScheduleEngine.nextPlannedOccurrenceAfter(mar2027!!, Recurrence.MONTHLY, anchorDayOfMonth = 31)
+        assertEquals(LocalDate.of(2027, 4, 30).toEpochDay(), apr2027)
+
+        val jan31Leap = LocalDate.of(2028, 1, 31).toEpochDay()
+        val feb2028 = PlozaScheduleEngine.nextPlannedOccurrenceAfter(jan31Leap, Recurrence.MONTHLY, anchorDayOfMonth = 31)
+        assertEquals(LocalDate.of(2028, 2, 29).toEpochDay(), feb2028)
+
+        // 6. Intégration Repository : Coffre 5 ans + Dépense planifiée le 31 + Grands montants FC sans flottant
+        var currentDay = jan31NonLeap
+        var nowMs = 9_000_000L
+        val store = InMemoryVaultStore()
+        val sec = FakeSecurityPreferences()
+        val repo = PlozaRepository(
+            appContext = null,
+            store = store,
+            security = sec,
+            ioDispatcher = Dispatchers.Unconfined,
+            clockEpochDay = { currentDay },
+            clockMillis = { nowMs++ }
+        )
+        repo.awaitInitialized()
+
+        // 500 000 000 FC (50_000_000_000L minor units) sans overflow et conversion indicative BigDecimal exacte
+        val halfBillionFcMinor = 50_000_000_000L
+        assertTrue(repo.declareStartingBalances(halfBillionFcMinor, null, null, null).isValid)
+        assertEquals(halfBillionFcMinor, repo.state.value.fcSummary.freeBalanceMinor)
+        assertEquals(17_543_860L, MoneyFormatter.convertIndicative(halfBillionFcMinor, 2850.0, Currency.FC))
+
+        // Garde-fou contre les saisies impossibles (> 100 milliards d'unités)
+        assertEquals(null, MoneyFormatter.parseToMinor("999999999999999"))
+
+        // Coffre 5 ans quotidien : totalPlannedOccurrences == 1826, fenêtre glissante de 400 matérialisée
+        val end5Y = PlozaScheduleEngine.computeDeadlineEpochDay(currentDay, 5, DurationUnit.YEARS)
+        assertTrue(
+            repo.createVault(
+                name = "Terrain 5 ans",
+                currency = Currency.FC,
+                targetMinor = 1_826_000_00L, // Exactement 1 000 FC / jour sur 1826 jours
+                deadlineEpochDay = end5Y,
+                rhythm = DepositRhythm.DAILY,
+                iconKey = "home",
+                scheduleRule = dailyRule
+            ).isValid
+        )
+        val landVault = repo.state.value.vaults.first { it.name == "Terrain 5 ans" }
+        assertEquals(1826, landVault.totalPlannedOccurrences)
+        val landMs = repo.state.value.milestones.filter { it.vaultId == landVault.id }
+        assertEquals(PlozaScheduleEngine.MATERIALIZED_MILESTONES_WINDOW, landMs.size)
+        assertEquals(1_000_00L, landMs.first().plannedAmountMinor)
+
+        val progress5Y = PlozaLedgerEngine.computeVaultProgress(landVault, 0L, landMs, currentDay)
+        assertEquals(1826, progress5Y.remainingCount)
+        assertEquals(1_000_00L, progress5Y.recalculatedPerRhythmMinor)
+
+        // Dépense planifiée mensuelle ancrée le 31 janvier -> confirmée le 28 février -> prochaine le 31 mars
+        assertTrue(
+            repo.addPlannedExpense(
+                label = "Loyer mensuel fin de mois",
+                amountMinor = 50_000_00L,
+                currency = Currency.FC,
+                dueEpochDay = jan31NonLeap,
+                categoryId = "cat_logement",
+                categoryName = "Logement",
+                recurrence = Recurrence.MONTHLY,
+                linkedVaultId = null
+            ).isValid
+        )
+        currentDay = LocalDate.of(2027, 2, 28).toEpochDay()
+        val janPlanned = repo.state.value.plannedExpenses.first()
+        assertEquals(31, janPlanned.anchorDayOfMonth)
+        assertTrue(repo.confirmPlannedExpense(janPlanned).isValid)
+        val nextPending = repo.state.value.plannedExpenses.first { it.status == com.ploza.app.domain.PlannedStatus.PENDING }
+        assertEquals(LocalDate.of(2027, 3, 31).toEpochDay(), nextPending.dueEpochDay)
+
+        // 7. Migration transparente d'un snapshot JSON legacy V2 -> V4 avec déduplication d'IDs
+        val legacyV2Json = """
+            {
+              "schemaVersion": 2,
+              "entries": [
+                {"id":"dup1","type":"INCOME","currency":"FC","amountMinor":10000,"signedFreeDeltaMinor":10000,"signedVaultDeltaMinor":0,"dateEpochDay":20000,"createdAtMillis":1},
+                {"id":"dup1","type":"INCOME","currency":"FC","amountMinor":10000,"signedFreeDeltaMinor":10000,"signedVaultDeltaMinor":0,"dateEpochDay":20000,"createdAtMillis":1}
+              ],
+              "plannedExpenses": [
+                {"id":"p31","label":"Abonnement","amountMinor":5000,"currency":"USD","dueEpochDay":$jan31NonLeap,"categoryName":"Communication","recurrence":"MONTHLY","status":"PENDING","createdAtMillis":2}
+              ]
+            }
+        """.trimIndent()
+        val migrated = store.deserializePlainJson(legacyV2Json)
+        assertEquals(4, migrated.schemaVersion)
+        assertEquals(1, migrated.entries.size)
+        assertEquals(31, migrated.plannedExpenses.first().anchorDayOfMonth)
+        assertTrue(migrated.wallets.isNotEmpty())
+        assertEquals(9, migrated.notificationPrefs.size)
+
+        // 8. Vérification qu'aucun code interne RGxx / Fxx ne pollue les messages d'erreur utilisateur
+        val errCheck = PlozaLedgerEngine.validateIncome(1000L, "", "Travail", currentDay, currentDay)
+        assertFalse(errCheck.isValid)
+        assertFalse(errCheck.errorMessage!!.contains("RG"))
     }
 }

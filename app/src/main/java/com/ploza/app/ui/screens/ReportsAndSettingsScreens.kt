@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -152,12 +154,37 @@ fun ReportsAnalyticsScreen(
             CurrencySwitch(selected = currency, onSelect = { currency = it })
         }
 
-        SegmentedPillRow(
-            items = ReportPeriod.entries,
-            selected = period,
-            label = { strings.periodLabel(it) },
-            onSelect = { period = it }
-        )
+        // Onglets de périodes défilables sans troncature sur petits écrans (360dp / fontScale 1.3)
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(ReportPeriod.entries) { p ->
+                val active = p == period
+                val shape = RoundedCornerShape(999.dp)
+                Box(
+                    modifier = Modifier
+                        .clip(shape)
+                        .background(if (active) c.segmentActiveBg else c.subtleSurface)
+                        .border(
+                            width = 1.dp,
+                            color = if (active) c.borderStrong else c.borderDefault,
+                            shape = shape
+                        )
+                        .clickable { period = p }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = strings.periodLabel(p),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+                        ),
+                        color = if (active) c.textPrimary else c.textSecondary
+                    )
+                }
+            }
+        }
 
         if (period == ReportPeriod.CUSTOM) {
             PlozaCard(backgroundColor = c.subtleSurface) {
@@ -814,6 +841,7 @@ fun SettingsScreen(
     onAutoLockMinutesChange: (Int) -> Unit,
     onChangePin: (String, String) -> ValidationResult,
     onBiometricChange: (Boolean) -> Unit,
+    onScreenPrivacyChange: (Boolean) -> Unit = {},
     onAdConsentChange: (Boolean) -> Unit,
     onExportBackupBytes: suspend (String) -> Result<ByteArray>,
     onImportBackupBytes: suspend (ByteArray, String) -> Result<Unit>,
@@ -826,6 +854,7 @@ fun SettingsScreen(
     val biometricSupported = remember(context) { BiometricAuthHelper.isAvailable(context) }
 
     var showPinDialog by remember { mutableStateOf(false) }
+    var showNotificationsSheet by remember { mutableStateOf(false) }
     var editingTimePref by remember { mutableStateOf<NotificationPref?>(null) }
     var showExportDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
@@ -1005,40 +1034,31 @@ fun SettingsScreen(
                 }
             }
 
-            // Notifications & Horaires configurables (F10 — 9 événements)
-            PlozaCard {
-                Text(strings.notificationsSection, style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
-                Spacer(Modifier.height(8.dp))
-                state.notificationPrefs.forEach { pref ->
-                    val (title, hint) = strings.notificationTitleAndHint(pref.type)
-                    val timeLabel = "${pref.hour.toString().padStart(2, '0')}:${pref.minute.toString().padStart(2, '0')}"
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 5.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(title, style = MaterialTheme.typography.bodyLarge, color = c.textPrimary)
-                            Text(hint, style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
-                        }
-                        if (pref.type.isConfigurableTime) {
-                            StatusChip(
-                                text = timeLabel,
-                                tone = if (pref.enabled) StatusTone.ACCENT else StatusTone.NEUTRAL,
-                                icon = PlozaIconCatalog.Schedule,
-                                onClick = { editingTimePref = pref }
+            // Notifications & Horaires configurables regroupés dans une sous-vue dédiée (allègement V3)
+            val enabledNotifsCount = state.notificationPrefs.count { it.enabled }
+            PlozaCard(onClick = { showNotificationsSheet = true }) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(PlozaIconCatalog.Notifications, null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "Notifications & horaires",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = c.textPrimary
                             )
-                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "$enabledNotifsCount / ${state.notificationPrefs.size} rappels actifs",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = c.textSecondary
+                            )
                         }
-                        Switch(
-                            checked = pref.enabled,
-                            onCheckedChange = { onUpdateNotificationPref(pref.copy(enabled = it)) },
-                            colors = SwitchDefaults.colors(checkedTrackColor = c.accentPrimary)
-                        )
                     }
-                    HorizontalDivider(color = c.borderDefault, thickness = 1.dp)
+                    Icon(PlozaIconCatalog.ChevronRight, null, tint = c.textSecondary)
                 }
             }
 
@@ -1091,6 +1111,26 @@ fun SettingsScreen(
                             colors = SwitchDefaults.colors(checkedTrackColor = c.accentPrimary)
                         )
                     }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(PlozaIconCatalog.Hidden, null, tint = c.textPrimary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text("Masquer l'écran en multitâche", style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
+                            Text("Protège vos soldes dans les apps récentes", style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
+                        }
+                    }
+                    Switch(
+                        checked = state.screenPrivacyEnabled,
+                        onCheckedChange = onScreenPrivacyChange,
+                        colors = SwitchDefaults.colors(checkedTrackColor = c.accentPrimary)
+                    )
                 }
 
                 Spacer(Modifier.height(10.dp))
@@ -1167,6 +1207,58 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(16.dp))
         }
+    }
+
+    if (showNotificationsSheet) {
+        AlertDialog(
+            onDismissRequest = { showNotificationsSheet = false },
+            title = { Text("Notifications & horaires") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    state.notificationPrefs.forEach { pref ->
+                        val (title, hint) = strings.notificationTitleAndHint(pref.type)
+                        val timeLabel = "${pref.hour.toString().padStart(2, '0')}:${pref.minute.toString().padStart(2, '0')}"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(title, style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
+                                Text(hint, style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
+                            }
+                            if (pref.type.isConfigurableTime) {
+                                StatusChip(
+                                    text = timeLabel,
+                                    tone = if (pref.enabled) StatusTone.ACCENT else StatusTone.NEUTRAL,
+                                    icon = PlozaIconCatalog.Schedule,
+                                    onClick = { editingTimePref = pref }
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Switch(
+                                checked = pref.enabled,
+                                onCheckedChange = { onUpdateNotificationPref(pref.copy(enabled = it)) },
+                                colors = SwitchDefaults.colors(checkedTrackColor = c.accentPrimary)
+                            )
+                        }
+                        HorizontalDivider(color = c.borderDefault, thickness = 1.dp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showNotificationsSheet = false }) {
+                    Text(strings.close)
+                }
+            }
+        )
     }
 
     // Dialogue d'édition de l'horaire d'un rappel F10

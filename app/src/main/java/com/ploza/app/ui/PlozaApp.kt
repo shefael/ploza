@@ -1,6 +1,8 @@
 package com.ploza.app.ui
 
+import android.app.Activity
 import android.app.Application
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -246,6 +248,15 @@ fun PlozaApp(
         repository.clearBanner()
     }
 
+    LaunchedEffect(state.screenPrivacyEnabled, context) {
+        val window = (context as? Activity)?.window ?: return@LaunchedEffect
+        if (state.screenPrivacyEnabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
     PlozaTheme(themeMode = state.themeMode) {
         val c = PlozaTheme.colors
 
@@ -383,7 +394,7 @@ fun PlozaApp(
                                 initialAmountMinor = top.initialAmountMinor,
                                 editingEntry = editingEntry,
                                 onClose = { overlayStack.removeAt(overlayStack.lastIndex) },
-                                onSubmitIncome = { amt, cur, motif, srcId, srcName, vId, date, wId, tags ->
+                                onSubmitIncome = { amt, cur, motif, srcId, srcName, vId, date, wId, tags, voice ->
                                     repository.addIncome(
                                         amountMinor = amt,
                                         currency = cur,
@@ -393,10 +404,11 @@ fun PlozaApp(
                                         destinationVaultId = vId,
                                         dateEpochDay = date,
                                         walletId = wId,
-                                        tags = tags
+                                        tags = tags,
+                                        voiceMemoPath = voice
                                     )
                                 },
-                                onModifyIncome = { orig, amt, cur, srcId, srcName, motif, vId, date, wId, tags ->
+                                onModifyIncome = { orig, amt, cur, srcId, srcName, motif, vId, date, wId, tags, voice ->
                                     repository.modifyRecentEntry(
                                         original = orig,
                                         newAmountMinor = amt,
@@ -408,7 +420,8 @@ fun PlozaApp(
                                         newNote = orig.note,
                                         newDateEpochDay = date,
                                         newWalletId = wId,
-                                        newTags = tags
+                                        newTags = tags,
+                                        newVoiceMemoPath = voice
                                     )
                                 },
                                 onCreateSource = { name, iconKey ->
@@ -472,7 +485,9 @@ fun PlozaApp(
                                     onWithdraw = { amt, toFree, m -> repository.withdrawFromVault(vault, amt, toFree, m) },
                                     onTransferToVault = { dest, amt, m -> repository.transferBetweenVaults(vault, dest, amt, m) },
                                     onReverseEntry = repository::reverseEntry,
-                                    onUpdateVault = { name, target, dead, r -> repository.updateVault(vault, name, target, dead, r) },
+                                    onUpdateVault = { name, target, dead, r, rule ->
+                                        repository.updateVault(vault, name, target, dead, r, rule)
+                                    },
                                     onSetArchived = { archived -> repository.setVaultArchived(vault, archived) }
                                 )
                             }
@@ -560,6 +575,7 @@ fun PlozaApp(
                                 onAutoLockMinutesChange = repository::setAutoLockMinutes,
                                 onChangePin = repository::changePin,
                                 onBiometricChange = repository::setBiometricEnabled,
+                                onScreenPrivacyChange = repository::setScreenPrivacyEnabled,
                                 onAdConsentChange = repository::setAdConsentGranted,
                                 onExportBackupBytes = repository::exportEncryptedBackupBytes,
                                 onImportBackupBytes = repository::importEncryptedBackupBytes,
@@ -631,6 +647,7 @@ fun PlozaApp(
                                     onOpenPlanning = { activeTab = PlozaTab.PLANNING },
                                     onOpenHistory = { overlayStack.add(OverlayRoute.LedgerHistory()) },
                                     onZeroSpendToday = { repository.recordZeroSpendToday() },
+                                    onToggleAmountsMasked = { repository.setAmountsMasked(!state.amountsMasked) },
                                     onDeclareStartingMoney = repository::declareStartingBalances,
                                     onFreeBalanceAction = repository::recordFreeBalanceAction
                                 )

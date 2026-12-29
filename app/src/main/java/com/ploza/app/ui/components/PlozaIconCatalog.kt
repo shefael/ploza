@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.MedicalServices
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -107,6 +108,7 @@ object PlozaIconCatalog {
     val Mic: ImageVector = Icons.Rounded.Mic
     val Stop: ImageVector = Icons.Rounded.Stop
     val Play: ImageVector = Icons.Rounded.PlayArrow
+    val Pause: ImageVector = Icons.Rounded.Pause
     val CsvTable: ImageVector = Icons.Rounded.TableChart
 
     val Detective: ImageVector = Icons.AutoMirrored.Rounded.ManageSearch

@@ -1,5 +1,6 @@
 package com.ploza.app.domain
 
+import java.math.BigInteger
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
@@ -7,9 +8,7 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 import java.util.UUID
-import kotlin.math.ceil
 import kotlin.math.max
-import kotlin.math.roundToInt
 
 /**
  * Moteur métier pur Kotlin implémentant strictement RG01 à RG14, F02 à F09 + extensions V2
@@ -19,6 +18,17 @@ import kotlin.math.roundToInt
 object PlozaLedgerEngine {
 
     const val RETROACTIVE_MAX_DAYS = 7L
+
+    /**
+     * Calcul exact d'un pourcentage entier arrondi au plus proche, sans flottant (Double/Float) ni risque d'overflow Long.
+     */
+    fun percentRounded(partMinor: Long, totalMinor: Long): Int {
+        if (partMinor <= 0L || totalMinor <= 0L) return 0
+        val num = BigInteger.valueOf(partMinor)
+            .multiply(BigInteger.valueOf(100L))
+            .add(BigInteger.valueOf(totalMinor / 2L))
+        return num.divide(BigInteger.valueOf(totalMinor)).toInt().coerceAtLeast(0)
+    }
 
     /**
      * RG01 : Calcul strictement mono-devise.
@@ -173,7 +183,7 @@ object PlozaLedgerEngine {
                     .sumOf { it.amountMinor }
 
                 val remaining = b.limitMinor - spent
-                val pct = ((spent.toDouble() / b.limitMinor.toDouble()) * 100.0).roundToInt().coerceAtLeast(0)
+                val pct = percentRounded(spent, b.limitMinor)
                 val daysLeft = (endDay - todayEpochDay + 1L).toInt().coerceAtLeast(1)
                 val dailyAllowance = if (remaining > 0L) remaining / daysLeft else 0L
                 val health = when {
@@ -302,8 +312,11 @@ object PlozaLedgerEngine {
         if (requestedAmountMinor <= 0L) {
             return ValidationResult.error("Montant supérieur à zéro requis.")
         }
+        if (requestedAmountMinor > MoneyFormatter.MAX_AMOUNT_MINOR) {
+            return ValidationResult.error("Montant hors limite autorisée.")
+        }
         if (motif.isBlank()) {
-            return ValidationResult.error("Motif obligatoire (RG12).")
+            return ValidationResult.error("Veuillez indiquer un motif.")
         }
         if (requestedAmountMinor > max(0L, balanceSummary.generalBalanceMinor)) {
             return ValidationResult.error(
@@ -324,7 +337,7 @@ object PlozaLedgerEngine {
                 if (alloc < 0L) return ValidationResult.error("Allocation négative impossible.")
                 if (alloc == 0L) continue
                 val available = activeVaultBalances[vaultId]
-                    ?: return ValidationResult.error("Coffre invalide ou d'une autre devise (RG01).")
+                    ?: return ValidationResult.error("Coffre invalide ou d'une autre devise.")
                 if (alloc > available) {
                     return ValidationResult.error("Allocation supérieure au solde disponible du coffre.")
                 }
@@ -389,55 +402,43 @@ object PlozaLedgerEngine {
     }
 
     /**
-     * F04.2 / F04.3 : Génère les échéances manuelles à cocher si cible + échéance présentes.
+     * F04.2 / F04.3 + V3 : Génère les échéances manuelles à cocher via PlozaScheduleEngine
+     * (sans plafond bloquant à 120 échéances et sans flottants).
      */
     fun generateInitialMilestones(
         vault: Vault,
         startEpochDay: Long,
         language: AppLanguage = AppLanguage.FR
-    ): List<VaultMilestone> {
-        val target = vault.targetMinor ?: return emptyList()
-        val deadline = vault.deadlineEpochDay ?: return emptyList()
-        if (target <= 0L) return emptyList()
-
-        val totalDays = max(1L, deadline - startEpochDay)
-        val stepDays = vault.rhythm.stepDays
-        val count = max(1, ceil(totalDays.toDouble() / stepDays.toDouble()).toInt()).coerceAtMost(120)
-        val baseAmount = target / count
-        val remainder = target - (baseAmount * count)
-        val prefix = stringsFor(language).rhythmLabel(vault.rhythm)
-
-        return (1..count).map { index ->
-            val due = (startEpochDay + index * stepDays).coerceAtMost(deadline)
-            val amount = if (index == count) baseAmount + remainder else baseAmount
-            VaultMilestone(
-                id = UUID.randomUUID().toString(),
-                vaultId = vault.id,
-                sequenceIndex = index,
-                label = "$prefix $index",
-                dueEpochDay = due,
-                plannedAmountMinor = amount,
-                status = MilestoneStatus.UPCOMING
-            )
-        }
-    }
+    ): List<VaultMilestone> =
+        PlozaScheduleEngine.buildMilestonesForVault(vault, startEpochDay, language).second
 
     fun previewRequiredRhythmMinor(
         targetMinor: Long?,
         deadlineEpochDay: Long?,
         startEpochDay: Long,
-        rhythm: DepositRhythm
+        rhythm: DepositRhythm,
+        scheduleRule: ScheduleRule? = null
     ): Long? {
         if (targetMinor == null || targetMinor <= 0L || deadlineEpochDay == null) return null
-        val totalDays = max(1L, deadlineEpochDay - startEpochDay)
-        val periods = max(1, ceil(totalDays.toDouble() / rhythm.stepDays.toDouble()).toInt())
-        return ceil(targetMinor.toDouble() / periods.toDouble()).toLong()
+        val periods = if (scheduleRule != null) {
+            PlozaScheduleEngine.countTotalOccurrences(startEpochDay, deadlineEpochDay, scheduleRule).toLong()
+        } else if (rhythm == DepositRhythm.MONTHLY) {
+            PlozaScheduleEngine.countTotalOccurrences(
+                startEpochDay,
+                deadlineEpochDay,
+                PlozaScheduleEngine.defaultRuleForRhythm(DepositRhythm.MONTHLY, startEpochDay)
+            ).toLong()
+        } else {
+            val totalDays = max(1L, deadlineEpochDay - startEpochDay)
+            max(1L, PlozaScheduleEngine.ceilDivPositive(totalDays, rhythm.stepDays))
+        }
+        return PlozaScheduleEngine.ceilDivPositive(targetMinor, periods.coerceAtLeast(1L))
     }
 
     /**
-     * F04.2, F04.4, F04.7, F04.8, RG08 :
+     * F04.2, F04.4, F04.7, F04.8, RG08 + V3 :
      * Progression %, débordement > 100 %, détection des échéances manquées,
-     * recalcul automatique du rythme restant, et projection d'atteinte.
+     * recalcul exact sans flottant sur la totalité de l'horizon (jusqu'à 10 ans), et projection d'atteinte.
      */
     fun computeVaultProgress(
         vault: Vault,
@@ -458,11 +459,15 @@ object PlozaLedgerEngine {
         }
         val checked = effectiveMilestones.filter { it.status == MilestoneStatus.CHECKED }
         val missed = effectiveMilestones.filter { it.status == MilestoneStatus.MISSED }
-        val upcoming = effectiveMilestones.filter { it.status == MilestoneStatus.UPCOMING }
+        val upcomingMaterialized = effectiveMilestones.filter { it.status == MilestoneStatus.UPCOMING }
+
+        val totalPlanned = max(effectiveMilestones.size, vault.totalPlannedOccurrences ?: effectiveMilestones.size)
+        val unmaterializedFuture = max(0, totalPlanned - effectiveMilestones.size)
+        val totalRemainingCount = upcomingMaterialized.size + unmaterializedFuture
 
         val target = vault.targetMinor
         val percentage = if (target != null && target > 0L) {
-            ((currentMinor.toDouble() / target.toDouble()) * 100.0).roundToInt().coerceAtLeast(0)
+            percentRounded(currentMinor, target)
         } else {
             0
         }
@@ -470,20 +475,20 @@ object PlozaLedgerEngine {
         val overflowMinor = if (target != null && currentMinor > target) currentMinor - target else 0L
 
         val plannedPerRhythm = effectiveMilestones.firstOrNull()?.plannedAmountMinor
-            ?: previewRequiredRhythmMinor(target, vault.deadlineEpochDay, todayEpochDay, vault.rhythm)
+            ?: previewRequiredRhythmMinor(target, vault.deadlineEpochDay, todayEpochDay, vault.rhythm, vault.scheduleRule)
             ?: 0L
 
         val actualAvg = if (checked.isNotEmpty()) {
-            checked.sumOf { it.actualAmountMinor ?: it.plannedAmountMinor } / checked.size
+            checked.sumOf { it.actualAmountMinor ?: it.plannedAmountMinor } / checked.size.toLong()
         } else {
             0L
         }
 
-        val remainingPeriods = max(1, upcoming.size)
+        val remainingPeriods = max(1, totalRemainingCount).toLong()
         val remainingAmount = if (target != null) max(0L, target - currentMinor) else 0L
         val recalculated = if (remainingAmount > 0L && target != null) {
-            if (missed.isNotEmpty() || upcoming.isNotEmpty()) {
-                ceil(remainingAmount.toDouble() / remainingPeriods.toDouble()).toLong()
+            if (missed.isNotEmpty() || totalRemainingCount > 0) {
+                PlozaScheduleEngine.ceilDivPositive(remainingAmount, remainingPeriods)
             } else {
                 remainingAmount
             }
@@ -491,12 +496,13 @@ object PlozaLedgerEngine {
             0L
         }
 
+        val stepDays = PlozaScheduleEngine.averageStepDays(vault.scheduleRule, vault.rhythm)
         val projectedDay = when {
             isGoalReached -> todayEpochDay
             target == null || target <= 0L -> null
             actualAvg > 0L -> {
-                val periodsNeeded = ceil(remainingAmount.toDouble() / actualAvg.toDouble()).toLong()
-                todayEpochDay + periodsNeeded * vault.rhythm.stepDays
+                val periodsNeeded = PlozaScheduleEngine.ceilDivPositive(remainingAmount, actualAvg)
+                todayEpochDay + periodsNeeded * stepDays
             }
             vault.deadlineEpochDay != null -> vault.deadlineEpochDay
             else -> null
@@ -512,7 +518,7 @@ object PlozaLedgerEngine {
             actualAveragePerRhythmMinor = actualAvg,
             recalculatedPerRhythmMinor = recalculated,
             missedCount = missed.size,
-            remainingCount = upcoming.size,
+            remainingCount = totalRemainingCount,
             checkedCount = checked.size,
             projectedCompletionEpochDay = projectedDay
         )
@@ -568,10 +574,11 @@ object PlozaLedgerEngine {
         todayEpochDay: Long
     ): ValidationResult {
         if (amountMinor <= 0L) return ValidationResult.error("Montant supérieur à zéro requis.")
-        if (motif.isBlank()) return ValidationResult.error("Motif obligatoire pour un revenu (RG12).")
-        if (sourceName.isBlank()) return ValidationResult.error("Source obligatoire pour un revenu (RG12).")
+        if (amountMinor > MoneyFormatter.MAX_AMOUNT_MINOR) return ValidationResult.error("Montant hors limite autorisée.")
+        if (motif.isBlank()) return ValidationResult.error("Veuillez indiquer un motif pour ce revenu.")
+        if (sourceName.isBlank()) return ValidationResult.error("Veuillez sélectionner une source de revenu.")
         if (!isRetroactiveDateValid(dateEpochDay, todayEpochDay)) {
-            return ValidationResult.error("Date limitée à 7 jours rétroactifs.")
+            return ValidationResult.error("La date est limitée aux 7 derniers jours.")
         }
         return ValidationResult.ok()
     }
@@ -586,16 +593,18 @@ object PlozaLedgerEngine {
         todayEpochDay: Long
     ): ValidationResult {
         if (amountMinor <= 0L) return ValidationResult.error("Montant supérieur à zéro requis.")
-        if (categoryName.isBlank()) return ValidationResult.error("Catégorie obligatoire pour une dépense (RG12).")
+        if (amountMinor > MoneyFormatter.MAX_AMOUNT_MINOR) return ValidationResult.error("Montant hors limite autorisée.")
+        if (categoryName.isBlank()) return ValidationResult.error("Veuillez choisir une catégorie de dépense.")
         if (!isRetroactiveDateValid(dateEpochDay, todayEpochDay)) {
-            return ValidationResult.error("Date limitée à 7 jours rétroactifs.")
+            return ValidationResult.error("La date est limitée aux 7 derniers jours.")
         }
         return ValidationResult.ok()
     }
 
     fun validateMotivatedAction(amountMinor: Long, motif: String): ValidationResult {
         if (amountMinor <= 0L) return ValidationResult.error("Montant supérieur à zéro requis.")
-        if (motif.isBlank()) return ValidationResult.error("Motif obligatoire (RG12).")
+        if (amountMinor > MoneyFormatter.MAX_AMOUNT_MINOR) return ValidationResult.error("Montant hors limite autorisée.")
+        if (motif.isBlank()) return ValidationResult.error("Veuillez indiquer un motif.")
         return ValidationResult.ok()
     }
 
@@ -614,7 +623,7 @@ object PlozaLedgerEngine {
             return ValidationResult.error("Aucun écart à résoudre.")
         }
         if (path == ResolutionPath.MOTIVATED_ADJUSTMENT && motif.isBlank()) {
-            return ValidationResult.error("Motif obligatoire pour un ajustement perte / inconnue (RG11).")
+            return ValidationResult.error("Veuillez indiquer un motif pour cet ajustement.")
         }
         return ValidationResult.ok()
     }
@@ -677,7 +686,7 @@ object PlozaLedgerEngine {
         val totalIncome = incomeEntries.sumOf { it.amountMinor }
         val totalSaved = savedEntries.sumOf { it.signedVaultDeltaMinor }
         val savingsRate = if (totalIncome > 0L) {
-            ((totalSaved.toDouble() / totalIncome.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
+            percentRounded(totalSaved, totalIncome).coerceIn(0, 100)
         } else {
             0
         }
@@ -696,7 +705,7 @@ object PlozaLedgerEngine {
                     ?: "category"
                 val sum = list.sumOf { it.amountMinor }
                 val pct = if (totalExpenses > 0L) {
-                    ((sum.toDouble() / totalExpenses.toDouble()) * 100.0).roundToInt()
+                    percentRounded(sum, totalExpenses)
                 } else 0
                 CategoryBreakdown(
                     id = sample.categoryOrSourceId,
@@ -722,7 +731,7 @@ object PlozaLedgerEngine {
                     ?: "work"
                 val sum = list.sumOf { it.amountMinor }
                 val pct = if (totalIncome > 0L) {
-                    ((sum.toDouble() / totalIncome.toDouble()) * 100.0).roundToInt()
+                    percentRounded(sum, totalIncome)
                 } else 0
                 CategoryBreakdown(
                     id = sample.categoryOrSourceId,

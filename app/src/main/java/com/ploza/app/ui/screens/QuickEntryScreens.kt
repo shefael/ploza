@@ -38,7 +38,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +73,7 @@ import com.ploza.app.domain.PlozaLedgerEngine
 import com.ploza.app.domain.PlozaStrings
 import com.ploza.app.domain.QuickTemplate
 import com.ploza.app.domain.ValidationResult
+import com.ploza.app.ui.components.AudioMemoPlayerBar
 import com.ploza.app.ui.components.CurrencySwitch
 import com.ploza.app.ui.components.IconPickerGrid
 import com.ploza.app.ui.components.InlineValidationBanner
@@ -86,9 +89,11 @@ import com.ploza.app.ui.components.StatusChip
 import com.ploza.app.ui.components.StatusTone
 import com.ploza.app.ui.components.appendNumericKey
 import com.ploza.app.ui.components.appendOperatorKey
+import com.ploza.app.ui.components.formatAudioSeconds
 import com.ploza.app.ui.components.formatEpochDay
 import com.ploza.app.ui.components.formatRawNumericInput
 import com.ploza.app.ui.theme.PlozaTheme
+import kotlinx.coroutines.delay
 
 /**
  * F06 / CA-01 / CA-02 / CA-07 + V2 (P1 / P2 / P3) :
@@ -195,16 +200,52 @@ fun QuickExpenseScreen(
     var selectedDate by remember { mutableStateOf(editingEntry?.dateEpochDay ?: todayEpochDay) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    // Audio recorder & player (100 % local)
+    // Audio recorder & player (100 % local, avec pré-écoute et nettoyage des brouillons)
     val recorder = remember(context) { VoiceMemoRecorder(context) }
     val player = remember { VoiceMemoPlayer() }
     var isRecordingAudio by remember { mutableStateOf(false) }
-    var isPlayingAudio by remember { mutableStateOf(false) }
+    var recordingElapsedMs by remember { mutableIntStateOf(0) }
+    var isSaved by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isRecordingAudio) {
+        if (!isRecordingAudio) {
+            recordingElapsedMs = 0
+            return@LaunchedEffect
+        }
+        while (isRecordingAudio && recorder.isRecording) {
+            val started = recorder.recordingStartedAtMillis
+            if (started > 0L) {
+                recordingElapsedMs = (System.currentTimeMillis() - started).toInt().coerceAtLeast(0)
+            }
+            delay(200L)
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
-            if (recorder.isRecording) recorder.stopRecording()
+            val danglingAudio = if (recorder.isRecording) recorder.stopRecording() else voiceMemoPath
             player.stop()
+            if (!isSaved) {
+                LocalMediaManager.deleteDraftMediaFile(danglingAudio, protectedPath = editingEntry?.voiceMemoPath)
+                LocalMediaManager.deleteDraftMediaFile(receiptImagePath, protectedPath = editingEntry?.receiptImagePath)
+            }
+        }
+    }
+
+    val startVoiceRecording = {
+        player.stop()
+        LocalMediaManager.deleteDraftMediaFile(voiceMemoPath, protectedPath = editingEntry?.voiceMemoPath)
+        voiceMemoPath = null
+        recorder.startRecording(
+            onMaxDurationReached = { autoSavedPath ->
+                voiceMemoPath = autoSavedPath
+                isRecordingAudio = false
+            }
+        ).onSuccess {
+            isRecordingAudio = true
+            errorMsg = null
+        }.onFailure {
+            errorMsg = "Enregistrement vocal indisponible sur cet appareil."
         }
     }
 
@@ -212,12 +253,7 @@ fun QuickExpenseScreen(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            recorder.startRecording().onSuccess {
-                isRecordingAudio = true
-                errorMsg = null
-            }.onFailure {
-                errorMsg = "Enregistrement vocal indisponible sur cet appareil."
-            }
+            startVoiceRecording()
         } else {
             errorMsg = "Autorisation microphone requise pour le mémo vocal."
         }
@@ -570,8 +606,8 @@ fun QuickExpenseScreen(
                     MetaChip(
                         icon = if (isRecordingAudio) PlozaIconCatalog.Stop else PlozaIconCatalog.Mic,
                         text = when {
-                            isRecordingAudio -> "Stop audio..."
-                            voiceMemoPath != null -> "✓ ${strings.voiceMemoLabel}"
+                            isRecordingAudio -> "Stop (${formatAudioSeconds(recordingElapsedMs)})"
+                            voiceMemoPath != null -> "Réenregistrer"
                             else -> "+ ${strings.voiceMemoLabel}"
                         },
                         isHighlighted = isRecordingAudio || voiceMemoPath != null,
@@ -579,38 +615,65 @@ fun QuickExpenseScreen(
                             if (isRecordingAudio) {
                                 voiceMemoPath = recorder.stopRecording()
                                 isRecordingAudio = false
-                            } else if (voiceMemoPath != null) {
-                                player.togglePlay(voiceMemoPath!!) { isPlayingAudio = false }
-                                isPlayingAudio = player.playingPath != null
                             } else {
                                 val hasPerm = ContextCompat.checkSelfPermission(
                                     context,
                                     Manifest.permission.RECORD_AUDIO
                                 ) == PackageManager.PERMISSION_GRANTED
                                 if (hasPerm) {
-                                    recorder.startRecording().onSuccess {
-                                        isRecordingAudio = true
-                                    }.onFailure {
-                                        errorMsg = "Enregistrement vocal indisponible."
-                                    }
+                                    startVoiceRecording()
                                 } else {
                                     requestAudioPerm.launch(Manifest.permission.RECORD_AUDIO)
                                 }
                             }
                         }
                     )
-                    if (voiceMemoPath != null && !isRecordingAudio) {
-                        MetaChip(
-                            icon = PlozaIconCatalog.Delete,
-                            text = "Suppr. audio",
-                            onClick = {
-                                player.stop()
-                                isPlayingAudio = false
-                                voiceMemoPath = null
-                            }
+                }
+            }
+
+            if (isRecordingAudio) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(c.errorContainer)
+                        .clickable {
+                            voiceMemoPath = recorder.stopRecording()
+                            isRecordingAudio = false
+                        }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(PlozaIconCatalog.Mic, null, tint = c.error, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Enregistrement · ${formatAudioSeconds(recordingElapsedMs)} / 00:30",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = c.error
                         )
                     }
+                    Text(
+                        text = "Terminer",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = c.error
+                    )
                 }
+            } else if (voiceMemoPath != null) {
+                AudioMemoPlayerBar(
+                    audioPath = voiceMemoPath!!,
+                    player = player,
+                    strings = strings,
+                    onConfirmDelete = {
+                        val toDelete = voiceMemoPath
+                        voiceMemoPath = null
+                        LocalMediaManager.deleteDraftMediaFile(
+                            toDelete,
+                            protectedPath = editingEntry?.voiceMemoPath
+                        )
+                    }
+                )
             }
 
             if (isBatchMode && batchDrafts.isNotEmpty()) {
@@ -701,7 +764,10 @@ fun QuickExpenseScreen(
                         enabled = batchDrafts.isNotEmpty(),
                         onClick = {
                             val res = onSubmitBatch(batchDrafts.toList())
-                            if (res.isValid) onClose() else errorMsg = res.errorMessage
+                            if (res.isValid) {
+                                isSaved = true
+                                onClose()
+                            } else errorMsg = res.errorMessage
                         },
                         modifier = Modifier.weight(1.2f)
                     )
@@ -752,7 +818,10 @@ fun QuickExpenseScreen(
                             )
                         }
                         when {
-                            res.isValid -> onClose()
+                            res.isValid -> {
+                                isSaved = true
+                                onClose()
+                            }
                             res.requiresArbitrage -> onNeedArbitrage(currency, minor, cat.id, catLabel, note.takeIf { it.isNotBlank() })
                             else -> errorMsg = res.errorMessage
                         }
@@ -852,7 +921,9 @@ fun QuickExpenseScreen(
                     )
                     if (receiptImagePath != null) {
                         TextButton(onClick = {
+                            val oldReceipt = receiptImagePath
                             receiptImagePath = null
+                            LocalMediaManager.deleteDraftMediaFile(oldReceipt, protectedPath = editingEntry?.receiptImagePath)
                             showReceiptDialog = false
                         }) {
                             Text(strings.delete, color = c.error)
@@ -1059,7 +1130,8 @@ fun QuickIncomeScreen(
         destinationVaultId: String?,
         dateEpochDay: Long,
         walletId: String?,
-        tags: List<String>
+        tags: List<String>,
+        voiceMemoPath: String?
     ) -> ValidationResult,
     onModifyIncome: (
         original: LedgerEntry,
@@ -1071,11 +1143,13 @@ fun QuickIncomeScreen(
         newVaultId: String?,
         newDateEpochDay: Long,
         newWalletId: String?,
-        newTags: List<String>
+        newTags: List<String>,
+        newVoiceMemoPath: String?
     ) -> ValidationResult,
     onCreateSource: (String, String) -> ValidationResult
 ) {
     val c = PlozaTheme.colors
+    val context = LocalContext.current
     var currency by remember { mutableStateOf(editingEntry?.currency ?: initialCurrency) }
     var amountText by remember {
         mutableStateOf(
@@ -1085,6 +1159,56 @@ fun QuickIncomeScreen(
     var motif by remember { mutableStateOf(editingEntry?.motif ?: "") }
     var selectedDate by remember { mutableStateOf(editingEntry?.dateEpochDay ?: todayEpochDay) }
     var destinationVaultId by remember { mutableStateOf(editingEntry?.vaultId) }
+    var voiceMemoPath by remember { mutableStateOf(editingEntry?.voiceMemoPath) }
+    var isRecordingAudio by remember { mutableStateOf(false) }
+    var recordingElapsedMs by remember { mutableIntStateOf(0) }
+    var isSaved by remember { mutableStateOf(false) }
+    val recorder = remember(context) { VoiceMemoRecorder(context) }
+    val player = remember { VoiceMemoPlayer() }
+
+    LaunchedEffect(isRecordingAudio) {
+        if (!isRecordingAudio) {
+            recordingElapsedMs = 0
+            return@LaunchedEffect
+        }
+        while (isRecordingAudio && recorder.isRecording) {
+            val started = recorder.recordingStartedAtMillis
+            if (started > 0L) {
+                recordingElapsedMs = (System.currentTimeMillis() - started).toInt().coerceAtLeast(0)
+            }
+            delay(200L)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            val dangling = if (recorder.isRecording) recorder.stopRecording() else voiceMemoPath
+            player.stop()
+            if (!isSaved) {
+                LocalMediaManager.deleteDraftMediaFile(dangling, protectedPath = editingEntry?.voiceMemoPath)
+            }
+        }
+    }
+
+    val startIncomeRecording = {
+        player.stop()
+        LocalMediaManager.deleteDraftMediaFile(voiceMemoPath, protectedPath = editingEntry?.voiceMemoPath)
+        voiceMemoPath = null
+        recorder.startRecording(
+            onMaxDurationReached = { saved ->
+                voiceMemoPath = saved
+                isRecordingAudio = false
+            }
+        ).onSuccess {
+            isRecordingAudio = true
+        }
+    }
+
+    val requestIncomeAudioPerm = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) startIncomeRecording()
+    }
     val currencyWallets = remember(state.wallets, currency) {
         state.wallets.filter { it.currency == currency && !it.isArchived }
     }
@@ -1266,6 +1390,42 @@ fun QuickIncomeScreen(
                         TextButton(onClick = { if (selectedDate < todayEpochDay) selectedDate += 1 }) { Text("+1 j") }
                     }
                 }
+                Spacer(Modifier.height(10.dp))
+                MetaChip(
+                    icon = if (isRecordingAudio) PlozaIconCatalog.Stop else PlozaIconCatalog.Mic,
+                    text = when {
+                        isRecordingAudio -> "Terminer (${formatAudioSeconds(recordingElapsedMs)})"
+                        voiceMemoPath != null -> "Réenregistrer le mémo"
+                        else -> "+ ${strings.voiceMemoLabel}"
+                    },
+                    isHighlighted = isRecordingAudio || voiceMemoPath != null,
+                    onClick = {
+                        if (isRecordingAudio) {
+                            voiceMemoPath = recorder.stopRecording()
+                            isRecordingAudio = false
+                        } else {
+                            val hasPerm = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (hasPerm) startIncomeRecording()
+                            else requestIncomeAudioPerm.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    }
+                )
+                if (voiceMemoPath != null && !isRecordingAudio) {
+                    Spacer(Modifier.height(10.dp))
+                    AudioMemoPlayerBar(
+                        audioPath = voiceMemoPath!!,
+                        player = player,
+                        strings = strings,
+                        onConfirmDelete = {
+                            val old = voiceMemoPath
+                            voiceMemoPath = null
+                            LocalMediaManager.deleteDraftMediaFile(old, protectedPath = editingEntry?.voiceMemoPath)
+                        }
+                    )
+                }
             }
 
             InlineValidationBanner(errorMsg)
@@ -1273,6 +1433,10 @@ fun QuickIncomeScreen(
             PlozaPrimaryButton(
                 text = if (editingEntry != null) strings.save else strings.saveIncome,
                 onClick = {
+                    if (isRecordingAudio) {
+                        voiceMemoPath = recorder.stopRecording()
+                        isRecordingAudio = false
+                    }
                     val minor = MoneyFormatter.parseToMinor(amountText) ?: 0L
                     val srcLabel = selectedSource?.let(strings::localizedCatalogName).orEmpty()
                     val res = if (editingEntry != null) {
@@ -1286,7 +1450,8 @@ fun QuickIncomeScreen(
                             destinationVaultId,
                             selectedDate,
                             selectedWalletId,
-                            selectedTags.toList()
+                            selectedTags.toList(),
+                            voiceMemoPath
                         )
                     } else {
                         onSubmitIncome(
@@ -1298,10 +1463,14 @@ fun QuickIncomeScreen(
                             destinationVaultId,
                             selectedDate,
                             selectedWalletId,
-                            selectedTags.toList()
+                            selectedTags.toList(),
+                            voiceMemoPath
                         )
                     }
-                    if (res.isValid) onClose() else errorMsg = res.errorMessage
+                    if (res.isValid) {
+                        isSaved = true
+                        onClose()
+                    } else errorMsg = res.errorMessage
                 }
             )
             Spacer(Modifier.height(16.dp))

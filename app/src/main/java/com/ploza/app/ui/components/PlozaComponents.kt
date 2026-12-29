@@ -29,10 +29,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,11 +54,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ploza.app.R
+import com.ploza.app.data.LocalMediaManager
+import com.ploza.app.data.VoiceMemoPlayer
 import com.ploza.app.domain.AppLanguage
 import com.ploza.app.domain.Currency
 import com.ploza.app.domain.PlozaStrings
 import com.ploza.app.ui.theme.PlozaDimens
 import com.ploza.app.ui.theme.PlozaTheme
+import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -664,6 +675,172 @@ fun InlineValidationBanner(message: String?) {
             textAlign = TextAlign.Start
         )
     }
+}
+
+/**
+ * V3 — Barre de pré-écoute et relecture de mémo vocal :
+ * - Bouton Play / Pause avec état temps réel.
+ * - Curseur de position (seek) + compteur tabulaire mm:ss / mm:ss.
+ * - Suppression sécurisée avec dialogue de confirmation optionnel.
+ */
+@Composable
+fun AudioMemoPlayerBar(
+    audioPath: String,
+    player: VoiceMemoPlayer,
+    strings: PlozaStrings,
+    onConfirmDelete: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val c = PlozaTheme.colors
+    val initialDuration = remember(audioPath) { LocalMediaManager.readAudioDurationMs(audioPath) }
+    var isPlayingThis by remember(audioPath) { mutableStateOf(player.playingPath == audioPath) }
+    var currentMs by remember(audioPath) {
+        mutableIntStateOf(if (player.activePath == audioPath) player.currentPositionMs else 0)
+    }
+    var totalMs by remember(audioPath, initialDuration) {
+        mutableIntStateOf(
+            if (player.activePath == audioPath && player.durationMs > 0) player.durationMs else initialDuration
+        )
+    }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isPlayingThis, audioPath) {
+        while (isPlayingThis && player.activePath == audioPath) {
+            currentMs = player.currentPositionMs
+            val d = player.durationMs
+            if (d > 0) totalMs = d
+            if (!player.isPlaying) {
+                isPlayingThis = false
+                break
+            }
+            delay(100L)
+        }
+    }
+
+    val safeDuration = totalMs.coerceAtLeast(1)
+    val fraction = (currentMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(c.subtleSurface)
+            .border(1.dp, c.borderDefault, RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(c.cardSurface)
+                .border(1.dp, c.borderDefault, CircleShape)
+                .clickable {
+                    val nowPlaying = player.togglePlayPause(audioPath) {
+                        isPlayingThis = false
+                        currentMs = 0
+                    }
+                    isPlayingThis = nowPlaying
+                    if (player.durationMs > 0) totalMs = player.durationMs
+                    currentMs = player.currentPositionMs
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (isPlayingThis) PlozaIconCatalog.Pause else PlozaIconCatalog.Play,
+                contentDescription = strings.voiceMemoLabel,
+                tint = c.textPrimary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+
+        Spacer(Modifier.width(10.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Slider(
+                value = fraction,
+                onValueChange = { newFrac ->
+                    val targetMs = (newFrac * safeDuration).toInt()
+                    currentMs = targetMs
+                    if (player.activePath == audioPath) {
+                        player.seekTo(targetMs)
+                    }
+                },
+                colors = SliderDefaults.colors(
+                    thumbColor = c.textPrimary,
+                    activeTrackColor = c.textPrimary,
+                    inactiveTrackColor = c.borderStrong
+                ),
+                modifier = Modifier.height(24.dp)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = formatAudioSeconds(currentMs),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = c.textSecondary
+                )
+                Text(
+                    text = formatAudioSeconds(totalMs),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = c.textSecondary
+                )
+            }
+        }
+
+        if (onConfirmDelete != null) {
+            Spacer(Modifier.width(6.dp))
+            IconButton(
+                onClick = { showDeleteConfirm = true },
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = PlozaIconCatalog.Delete,
+                    contentDescription = strings.delete,
+                    tint = c.error,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+
+    if (showDeleteConfirm && onConfirmDelete != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("${strings.delete} · ${strings.voiceMemoLabel}") },
+            text = {
+                Text(
+                    text = "Voulez-vous supprimer définitivement cet enregistrement vocal ?",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = c.textSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (player.activePath == audioPath) player.stop()
+                    isPlayingThis = false
+                    showDeleteConfirm = false
+                    onConfirmDelete()
+                }) {
+                    Text(strings.delete, color = c.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text(strings.cancel)
+                }
+            }
+        )
+    }
+}
+
+fun formatAudioSeconds(ms: Int): String {
+    val totalSec = (ms.coerceAtLeast(0) + 499) / 1000
+    val m = totalSec / 60
+    val s = totalSec % 60
+    return "${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}"
 }
 
 fun formatEpochDay(

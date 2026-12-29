@@ -139,6 +139,32 @@ enum class DepositRhythm(val stepDays: Long) {
     }
 }
 
+enum class DurationUnit {
+    DAYS,
+    WEEKS,
+    MONTHS,
+    YEARS
+}
+
+enum class ScheduleFrequency {
+    DAILY,
+    WEEKLY_DAYS,
+    MONTHLY_DATE,
+    MONTHLY_WEEKDAYS
+}
+
+/**
+ * V3 — Règle calendaire avancée sérialisable JSON (sans type java.time direct pour compatibilité R8/Gson).
+ */
+data class ScheduleRule(
+    val frequency: ScheduleFrequency = ScheduleFrequency.WEEKLY_DAYS,
+    val interval: Int = 1,
+    val occurrencesPerDay: Int = 1,
+    val daysOfWeek: List<Int> = emptyList(),
+    val anchorDayOfMonth: Int? = null,
+    val monthlyWeekOrdinals: List<Int> = emptyList()
+)
+
 data class Vault(
     val id: String,
     val name: String,
@@ -148,7 +174,9 @@ data class Vault(
     val rhythm: DepositRhythm = DepositRhythm.WEEKLY,
     val iconKey: String = "savings",
     val isArchived: Boolean = false,
-    val createdAtMillis: Long
+    val createdAtMillis: Long,
+    val scheduleRule: ScheduleRule? = null,
+    val totalPlannedOccurrences: Int? = null
 )
 
 enum class MilestoneStatus {
@@ -171,7 +199,8 @@ data class VaultMilestone(
     val plannedAmountMinor: Long,
     val actualAmountMinor: Long? = null,
     val checkedAtEpochDay: Long? = null,
-    val status: MilestoneStatus = MilestoneStatus.UPCOMING
+    val status: MilestoneStatus = MilestoneStatus.UPCOMING,
+    val occurrenceInDay: Int = 1
 )
 
 enum class Recurrence {
@@ -208,7 +237,9 @@ data class PlannedExpense(
     val linkedVaultId: String? = null,
     val status: PlannedStatus = PlannedStatus.PENDING,
     val confirmedAtEpochDay: Long? = null,
-    val createdAtMillis: Long
+    val createdAtMillis: Long,
+    val scheduleRule: ScheduleRule? = null,
+    val anchorDayOfMonth: Int? = null
 )
 
 enum class ItemKind {
@@ -479,7 +510,7 @@ data class ValidationResult(
  * Snapshot complet persisté localement et chiffré (AES-256-GCM).
  */
 data class PlozaVaultSnapshot(
-    val schemaVersion: Int = 3,
+    val schemaVersion: Int = 4,
     val entries: List<LedgerEntry> = emptyList(),
     val vaults: List<Vault> = emptyList(),
     val milestones: List<VaultMilestone> = emptyList(),
@@ -567,6 +598,25 @@ object DefaultCatalog {
 }
 
 object MoneyFormatter {
+    /**
+     * Plafond de sécurité anti-overflow Long (100 milliards d'unités majeures = 10^13 unités mineures).
+     */
+    const val MAX_AMOUNT_MINOR: Long = 10_000_000_000_000L
+
+    fun formatMasked(currency: Currency): String = "•••• ${currency.code}"
+
+    fun convertIndicative(amountMinor: Long, rateFcPerUsd: Double, from: Currency): Long {
+        if (amountMinor == 0L || rateFcPerUsd <= 0.0) return 0L
+        val amtBd = BigDecimal.valueOf(amountMinor)
+        val rateBd = BigDecimal.valueOf(rateFcPerUsd)
+        val res = if (from == Currency.USD) {
+            amtBd.multiply(rateBd).setScale(0, RoundingMode.HALF_UP)
+        } else {
+            amtBd.divide(rateBd, 0, RoundingMode.HALF_UP)
+        }
+        return runCatching { res.longValueExact() }.getOrDefault(0L)
+    }
+
     fun format(amountMinor: Long, currency: Currency, showSign: Boolean = false): String {
         val sign = when {
             amountMinor < 0L -> "−"
@@ -615,7 +665,9 @@ object MoneyFormatter {
         if (cleaned.isEmpty() || cleaned == ".") return null
         val value = cleaned.toBigDecimalOrNull() ?: return null
         if (value.signum() < 0) return null
-        return value.setScale(2, RoundingMode.HALF_UP).movePointRight(2).toLong()
+        return runCatching {
+            value.setScale(2, RoundingMode.HALF_UP).movePointRight(2).longValueExact()
+        }.getOrNull()?.takeIf { it <= MAX_AMOUNT_MINOR }
     }
 
     fun containsOperator(rawInput: String): Boolean =
@@ -692,7 +744,7 @@ object MoneyFormatter {
         if (acc.signum() < 0) return 0L
         return runCatching {
             acc.setScale(2, RoundingMode.HALF_UP).movePointRight(2).longValueExact()
-        }.getOrNull()
+        }.getOrNull()?.takeIf { it <= MAX_AMOUNT_MINOR }
     }
 
     private fun groupThousands(value: Long): String {
