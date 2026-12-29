@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Safe zone is 66x66 centered at (54,54), i.e., [21..87] -->
+    <!-- Outer stylized vault / coin emblem -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,28 A26,26 0 1,1 53.99,28 Z"
+        android:strokeWidth="3.6"
+        android:strokeLineCap="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="30"
+                android:startY="28"
+                android:endX="78"
+                android:endY="80"
+                android:type="linear">
+                <item android:color="#F0C38E" android:offset="0.0" />
+                <item android:color="#C9835B" android:offset="0.55" />
+                <item android:color="#9B5D3B" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Macron bar of Ō (PLŌZA signature) above inner treasury core -->
+    <path
+        android:pathData="M43,39 L65,39"
+        android:strokeWidth="3.8"
+        android:strokeColor="#F3E5D5"
+        android:strokeLineCap="round" />
+
+    <!-- Stylized P / Vault keyhole monogram -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M44,69 L44,46 L56,46 C61.2,46 65,49.4 65,54 C65,58.6 61.2,62 56,62 L44,62"
+        android:strokeWidth="4.6"
+        android:strokeColor="#F7EFE6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Warm terracotta accent dot (PLŌZA.) -->
+    <path
+        android:fillColor="#E09B6F"
+        android:pathData="M64,68.5 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+</vector>
