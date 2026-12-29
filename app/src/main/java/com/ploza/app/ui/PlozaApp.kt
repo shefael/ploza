@@ -234,6 +234,7 @@ fun PlozaApp(
         if (initialOpenRoute == null || !state.onboardingDone || !state.isUnlocked) return@LaunchedEffect
         when (initialOpenRoute) {
             ReminderReceiver.ROUTE_EXPENSE -> overlayStack.add(OverlayRoute.ExpenseEntry())
+            "income" -> overlayStack.add(OverlayRoute.IncomeEntry())
             ReminderReceiver.ROUTE_PLANNING -> activeTab = PlozaTab.PLANNING
             ReminderReceiver.ROUTE_VAULTS -> activeTab = PlozaTab.VAULTS
             ReminderReceiver.ROUTE_DETECTIVE -> overlayStack.add(OverlayRoute.Detective)
@@ -310,7 +311,9 @@ fun PlozaApp(
                         strings = strings,
                         biometricEnabled = state.biometricEnabled,
                         onVerifyPin = repository::unlockWithPin,
-                        onBiometricUnlocked = repository::unlockWithBiometricSuccess
+                        onBiometricUnlocked = repository::unlockWithBiometricSuccess,
+                        onRecoverPinWithCode = repository::resetPinWithRecoveryCode,
+                        onFactoryReset = repository::factoryResetAllData
                     )
                 }
 
@@ -436,7 +439,9 @@ fun PlozaApp(
                                 initialCurrency = top.initialCurrency,
                                 onBack = { overlayStack.removeAt(overlayStack.lastIndex) },
                                 onCreateWallet = { name, cur, kind -> repository.createWallet(name, cur, kind) },
+                                onDeleteWallet = repository::deleteWallet,
                                 onTransferBetweenWallets = repository::transferBetweenWallets,
+                                onExchangeCurrency = repository::exchangeCurrency,
                                 onFreeBalanceAction = repository::recordFreeBalanceAction
                             )
                         }
@@ -456,7 +461,8 @@ fun PlozaApp(
                                 todayEpochDay = today,
                                 onBack = { overlayStack.removeAt(overlayStack.lastIndex) },
                                 onCreateDebt = repository::createDebt,
-                                onRecordRepayment = repository::recordDebtRepayment
+                                onRecordRepayment = repository::recordDebtRepayment,
+                                onDeleteDebt = repository::deleteDebt
                             )
                         }
                         OverlayRoute.VaultCreate -> {
@@ -488,7 +494,8 @@ fun PlozaApp(
                                     onUpdateVault = { name, target, dead, r, rule ->
                                         repository.updateVault(vault, name, target, dead, r, rule)
                                     },
-                                    onSetArchived = { archived -> repository.setVaultArchived(vault, archived) }
+                                    onSetArchived = { archived -> repository.setVaultArchived(vault, archived) },
+                                    onDeleteVault = { transferToFree -> repository.deleteVault(vault, transferToFree) }
                                 )
                             }
                         }
@@ -560,7 +567,9 @@ fun PlozaApp(
                                         else -> Unit
                                     }
                                 },
-                                onReverseEntry = repository::reverseEntry
+                                onReverseEntry = repository::reverseEntry,
+                                onDeleteCleanedEntry = repository::deleteCleanedHistoryEntry,
+                                onPurgeOldHistory = repository::purgeHistoryBefore
                             )
                         }
                         OverlayRoute.Settings -> {
@@ -678,7 +687,8 @@ fun PlozaApp(
                                         )
                                     },
                                     onPostpone = repository::postponePlannedExpense,
-                                    onCancel = repository::cancelPlannedExpense
+                                    onCancel = repository::cancelPlannedExpense,
+                                    onDeletePlanned = repository::deletePlannedExpense
                                 )
                                 PlozaTab.REPORTS -> ReportsAnalyticsScreen(
                                     state = state,
@@ -748,7 +758,7 @@ private fun UnifiedEntryQuickMenuDialog(
     val actions = listOf(
         Triple(PlozaIconCatalog.RemoveCircle, strings.newExpenseTitle, onExpense),
         Triple(PlozaIconCatalog.AddCircle, strings.newIncomeTitle, onIncome),
-        Triple(PlozaIconCatalog.SwapVaults, strings.walletTransferTitle, onWalletTransfer),
+        Triple(PlozaIconCatalog.Arbitrage, "Change USD ↔ FC / Transfert", onWalletTransfer),
         Triple(PlozaIconCatalog.Budget, strings.budgetsTitle, onBudgets),
         Triple(PlozaIconCatalog.Debt, strings.debtsTitle, onDebts)
     )

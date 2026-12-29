@@ -1,3 +1,9 @@
 <resources>
     <string name="app_name">PLŌZA</string>
+    <string name="shortcut_expense_short">+ Dépense</string>
+    <string name="shortcut_expense_long">Nouvelle dépense rapide</string>
+    <string name="shortcut_income_short">+ Revenu</string>
+    <string name="shortcut_income_long">Nouveau revenu</string>
+    <string name="shortcut_detective_short">Détective</string>
+    <string name="shortcut_detective_long">Réconciliation Détective</string>
 </resources>

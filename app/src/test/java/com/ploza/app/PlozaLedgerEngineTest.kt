@@ -52,6 +52,8 @@ class PlozaLedgerEngineTest {
         private var rateEnabled = false
         private var rate = 2850.0
         private var adConsent = false
+        private var recovery = "PLZ-TEST-2026"
+        private var lastBackup: Long? = null
 
         override fun isOnboardingDone(): Boolean = onboarding
         override fun setOnboardingDone(done: Boolean) { onboarding = done }
@@ -76,6 +78,11 @@ class PlozaLedgerEngineTest {
         override fun setIndicativeRateFcPerUsd(rate: Double) { this.rate = rate }
         override fun isAdConsentGranted(): Boolean = adConsent
         override fun setAdConsentGranted(granted: Boolean) { adConsent = granted }
+        override fun getOrCreateRecoveryCode(): String = recovery
+        override fun verifyRecoveryCode(code: String): Boolean = code.trim().equals(recovery, ignoreCase = true)
+        override fun getLastBackupEpochDay(): Long? = lastBackup
+        override fun setLastBackupEpochDay(epochDay: Long) { lastBackup = epochDay }
+        override fun resetAllSecurity() { savedPin = null; onboarding = false }
         override fun encryptBackupBytes(plainJson: String, password: String): ByteArray =
             BackupCryptoCodec.encrypt(plainJson, password)
         override fun decryptBackupBytes(payloadBytes: ByteArray, password: String): String =
@@ -667,5 +674,116 @@ class PlozaLedgerEngineTest {
         val errCheck = PlozaLedgerEngine.validateIncome(1000L, "", "Travail", currentDay, currentDay)
         assertFalse(errCheck.isValid)
         assertFalse(errCheck.errorMessage!!.contains("RG"))
+    }
+
+    @Test
+    fun v3_1_currencyExchange_fullCrud_historyPurgeAndPinRecovery() = runBlocking {
+        var currentDay = LocalDate.of(2026, 6, 1).toEpochDay()
+        var nowMs = 15_000_000L
+        val store = InMemoryVaultStore()
+        val sec = FakeSecurityPreferences()
+        val repo = PlozaRepository(
+            appContext = null,
+            store = store,
+            security = sec,
+            ioDispatcher = Dispatchers.Unconfined,
+            clockEpochDay = { currentDay },
+            clockMillis = { nowMs++ }
+        )
+        repo.awaitInitialized()
+        assertTrue(repo.completeOnboarding("1234", false, 20_000L, 10_000_00L, true).isValid)
+
+        // 1. Change réel 100 USD -> 285 000 FC sans fausser les dépenses ni les revenus
+        assertTrue(
+            repo.exchangeCurrency(
+                sourceWalletId = "wallet_cash_usd",
+                destinationWalletId = "wallet_cash_fc",
+                sourceAmountMinor = 10_000L,       // 100 USD
+                destinationAmountMinor = 28_500_00L, // 285 000 FC
+                motif = "Cambiste centre-ville"
+            ).isValid
+        )
+        assertEquals(10_000L, repo.state.value.usdSummary.freeBalanceMinor)
+        assertEquals(38_500_00L, repo.state.value.fcSummary.freeBalanceMinor)
+
+        val usdReport = PlozaLedgerEngine.generateReport(
+            currency = Currency.USD,
+            period = ReportPeriod.MONTHLY,
+            entries = repo.state.value.entries,
+            vaults = repo.state.value.vaults,
+            milestones = repo.state.value.milestones,
+            reconciliations = emptyList(),
+            todayEpochDay = currentDay
+        )
+        assertEquals(0L, usdReport.totalExpensesMinor)
+        val fcReport = PlozaLedgerEngine.generateReport(
+            currency = Currency.FC,
+            period = ReportPeriod.MONTHLY,
+            entries = repo.state.value.entries,
+            vaults = repo.state.value.vaults,
+            milestones = repo.state.value.milestones,
+            reconciliations = emptyList(),
+            todayEpochDay = currentDay
+        )
+        assertEquals(0L, fcReport.totalExpensesMinor)
+        assertEquals(10_000_00L, fcReport.totalIncomeMinor) // Uniquement le solde initial, pas le change !
+
+        // 2. CRUD Portefeuille : création + suppression (bloquée si solde != 0, autorisée si 0)
+        assertTrue(repo.createWallet("Orange Money", Currency.FC, WalletKind.MOBILE_MONEY).isValid)
+        val orange = repo.state.value.wallets.first { it.name == "Orange Money" }
+        assertTrue(repo.deleteWallet(orange.id).isValid)
+        assertTrue(repo.state.value.wallets.none { it.id == orange.id })
+
+        // 3. CRUD Coffre : création + dépôt + suppression avec transfert automatique vers Solde libre
+        assertTrue(repo.createVault("Vacances", Currency.USD, 10_000L, currentDay + 30L, DepositRhythm.WEEKLY).isValid)
+        val vacVault = repo.state.value.vaults.first { it.name == "Vacances" }
+        assertTrue(repo.depositToVault(vacVault, 4_000L, fromFreeBalance = true, motif = "Épargne").isValid)
+        assertEquals(6_000L, repo.state.value.usdSummary.freeBalanceMinor)
+        assertEquals(4_000L, repo.state.value.usdSummary.reservedBalanceMinor)
+
+        assertFalse(repo.deleteVault(vacVault, transferRemainingToFree = false).isValid)
+        assertTrue(repo.deleteVault(vacVault, transferRemainingToFree = true).isValid)
+        assertTrue(repo.state.value.vaults.none { it.id == vacVault.id })
+        assertEquals(10_000L, repo.state.value.usdSummary.freeBalanceMinor)
+        assertEquals(0L, repo.state.value.usdSummary.reservedBalanceMinor)
+
+        // 4. CRUD Planification & Dette
+        assertTrue(repo.addPlannedExpense("Internet", 3_000_00L, Currency.FC, currentDay + 5L, "cat_communication", "Communication", Recurrence.MONTHLY, null).isValid)
+        val planned = repo.state.value.plannedExpenses.first()
+        repo.deletePlannedExpense(planned)
+        assertTrue(repo.state.value.plannedExpenses.isEmpty())
+
+        assertTrue(repo.createDebt("Marc", DebtKind.LENT_BY_ME, Currency.USD, 2_000L, "Avance", null, "wallet_cash_usd", false).isValid)
+        val debt = repo.state.value.debts.first()
+        repo.deleteDebt(debt.id)
+        assertTrue(repo.state.value.debts.isEmpty())
+
+        // 5. Purge consolidée d'historique ancien (> 30 j) à solde strictement constant
+        assertTrue(repo.addExpense(5_000_00L, Currency.FC, "cat_nourriture", "Nourriture", null, "Ancien repas", currentDay).isValid)
+        assertTrue(repo.addExpense(1_000_00L, Currency.FC, "cat_transport", "Transport", null, "Ancien bus", currentDay).isValid)
+        val fcBeforePurge = repo.state.value.fcSummary.generalBalanceMinor
+        val usdBeforePurge = repo.state.value.usdSummary.generalBalanceMinor
+
+        currentDay += 120L // 4 mois plus tard
+        assertTrue(repo.addExpense(2_500_00L, Currency.FC, "cat_nourriture", "Nourriture", null, "Repas récent", currentDay).isValid)
+        val fcExpected = fcBeforePurge - 2_500_00L
+        assertEquals(fcExpected, repo.state.value.fcSummary.generalBalanceMinor)
+
+        assertTrue(repo.purgeHistoryBefore(currentDay - 30L).isValid)
+        // Les soldes doivent rester rigoureusement identiques au centime près
+        assertEquals(fcExpected, repo.state.value.fcSummary.generalBalanceMinor)
+        assertEquals(usdBeforePurge, repo.state.value.usdSummary.generalBalanceMinor)
+        assertTrue(repo.state.value.entries.any { it.motif == "Report consolidé" })
+
+        // 6. Rappel sauvegarde 30j & récupération PIN via code de secours
+        assertTrue(repo.exportEncryptedBackupBytes("SecretV3").isSuccess)
+        assertFalse(repo.state.value.isBackupReminderDue)
+
+        repo.lockAppIfPinSet()
+        assertFalse(repo.state.value.isUnlocked)
+        assertFalse(repo.resetPinWithRecoveryCode("WRONG-CODE", "9999").isValid)
+        assertTrue(repo.resetPinWithRecoveryCode("PLZ-TEST-2026", "9999").isValid)
+        assertTrue(repo.state.value.isUnlocked)
+        assertTrue(repo.unlockWithPin("9999"))
     }
 }

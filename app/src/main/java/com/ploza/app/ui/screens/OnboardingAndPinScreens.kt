@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -885,7 +886,9 @@ fun PinUnlockScreen(
     strings: PlozaStrings,
     biometricEnabled: Boolean,
     onVerifyPin: (String) -> Boolean,
-    onBiometricUnlocked: () -> Unit
+    onBiometricUnlocked: () -> Unit,
+    onRecoverPinWithCode: (String, String) -> ValidationResult = { _, _ -> ValidationResult.error("Non disponible") },
+    onFactoryReset: () -> Unit = {}
 ) {
     val c = PlozaTheme.colors
     val context = LocalContext.current
@@ -896,6 +899,8 @@ fun PinUnlockScreen(
 
     var pin by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var showForgotDialog by remember { mutableStateOf(false) }
+    var showResetConfirm by remember { mutableStateOf(false) }
 
     val triggerBiometric = {
         if (activity != null && canUseBiometric) {
@@ -984,6 +989,103 @@ fun PinUnlockScreen(
                     onClick = triggerBiometric
                 )
             }
+            TextButton(
+                onClick = { showForgotDialog = true },
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            ) {
+                Text(
+                    text = "Code PIN oublié ?",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = c.textSecondary
+                )
+            }
         }
+    }
+
+    if (showForgotDialog) {
+        var recoveryInput by remember { mutableStateOf("") }
+        var newPinInput by remember { mutableStateOf("") }
+        var recErr by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { showForgotDialog = false },
+            title = { Text("Récupération du code PIN") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Saisissez votre code de récupération (format PLZ-XXXX-XXXX visible dans Paramètres) pour définir un nouveau PIN sans perdre vos données.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = c.textSecondary
+                    )
+                    OutlinedTextField(
+                        value = recoveryInput,
+                        onValueChange = { recoveryInput = it; recErr = null },
+                        label = { Text("Code de récupération") },
+                        placeholder = { Text("PLZ-XXXX-XXXX") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = newPinInput,
+                        onValueChange = { newPinInput = it.filter(Char::isDigit).take(6); recErr = null },
+                        label = { Text("Nouveau PIN (4 à 6 chiffres)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    InlineValidationBanner(recErr)
+                    TextButton(
+                        onClick = {
+                            showForgotDialog = false
+                            showResetConfirm = true
+                        }
+                    ) {
+                        Text(
+                            text = "Code perdu ? Réinitialiser l'application",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = c.error
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val res = onRecoverPinWithCode(recoveryInput, newPinInput)
+                    if (res.isValid) {
+                        showForgotDialog = false
+                    } else {
+                        recErr = res.errorMessage
+                    }
+                }) { Text(strings.confirm) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showForgotDialog = false }) { Text(strings.cancel) }
+            }
+        )
+    }
+
+    if (showResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirm = false },
+            title = { Text("Réinitialiser PLŌZA ?") },
+            text = {
+                Text(
+                    text = "Cette action effacera les données locales et le code PIN afin de repartir à zéro. Vous pourrez ensuite réimporter une sauvegarde .plz.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = c.textSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showResetConfirm = false
+                    onFactoryReset()
+                }) {
+                    Text(strings.delete, color = c.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirm = false }) { Text(strings.cancel) }
+            }
+        )
     }
 }

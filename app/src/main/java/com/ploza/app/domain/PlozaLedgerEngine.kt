@@ -101,6 +101,55 @@ object PlozaLedgerEngine {
         .firstOrNull { it.wallet.id == walletId }
         ?.balanceMinor ?: 0L
 
+    fun buildCurrencyExchangeEntries(
+        sourceWallet: WalletAccount,
+        destinationWallet: WalletAccount,
+        sourceAmountMinor: Long,
+        destinationAmountMinor: Long,
+        motif: String,
+        todayEpochDay: Long,
+        nowMillis: Long
+    ): Pair<LedgerEntry, LedgerEntry> {
+        require(sourceWallet.currency != destinationWallet.currency) {
+            "Le change exige deux devises différentes (USD ↔ FC)."
+        }
+        require(sourceAmountMinor > 0L && destinationAmountMinor > 0L) {
+            "Les montants sorti et reçu doivent être supérieurs à zéro."
+        }
+        val cleanMotif = motif.ifBlank {
+            "Change ${MoneyFormatter.format(sourceAmountMinor, sourceWallet.currency)} → ${MoneyFormatter.format(destinationAmountMinor, destinationWallet.currency)}"
+        }
+        val outEntry = LedgerEntry(
+            id = UUID.randomUUID().toString(),
+            type = EntryType.CURRENCY_EXCHANGE,
+            currency = sourceWallet.currency,
+            amountMinor = sourceAmountMinor,
+            signedFreeDeltaMinor = -sourceAmountMinor,
+            signedVaultDeltaMinor = 0L,
+            walletId = sourceWallet.id,
+            transferPeerWalletId = destinationWallet.id,
+            motif = cleanMotif,
+            note = "Reçu : ${MoneyFormatter.format(destinationAmountMinor, destinationWallet.currency)} (${destinationWallet.name})",
+            dateEpochDay = todayEpochDay,
+            createdAtMillis = nowMillis
+        )
+        val inEntry = LedgerEntry(
+            id = UUID.randomUUID().toString(),
+            type = EntryType.CURRENCY_EXCHANGE,
+            currency = destinationWallet.currency,
+            amountMinor = destinationAmountMinor,
+            signedFreeDeltaMinor = destinationAmountMinor,
+            signedVaultDeltaMinor = 0L,
+            walletId = destinationWallet.id,
+            transferPeerWalletId = sourceWallet.id,
+            motif = cleanMotif,
+            note = "Sorti : ${MoneyFormatter.format(sourceAmountMinor, sourceWallet.currency)} (${sourceWallet.name})",
+            dateEpochDay = todayEpochDay,
+            createdAtMillis = nowMillis + 1L
+        )
+        return outEntry to inEntry
+    }
+
     /**
      * V2 (P1) — Transfert interne entre deux portefeuilles de la même devise (ex. Mobile Money → Espèces).
      * Le Solde libre total et le Solde général restent strictement inchangés (0 fausse dépense / 0 faux revenu).

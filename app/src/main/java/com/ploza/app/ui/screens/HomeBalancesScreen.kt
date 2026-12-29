@@ -218,6 +218,32 @@ fun HomeBalancesScreen(
             }
         }
 
+        if (state.isBackupReminderDue) {
+            PlozaCard(backgroundColor = c.subtleSurface) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Pensez à exporter une sauvegarde .plz",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = c.textPrimary
+                        )
+                        Text(
+                            text = "Plus de 30 jours depuis votre dernière sauvegarde chiffrée.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = c.textSecondary
+                        )
+                    }
+                    TextButton(onClick = onOpenSettings) {
+                        Text("Sauvegarder", color = c.textPrimary)
+                    }
+                }
+            }
+        }
+
         // Invitation discrète si aucun solde initial n'a été déclaré
         if (!hasAnyInflowEver) {
             PlozaCard(backgroundColor = c.cardSurface) {

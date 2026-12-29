@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_expense"
+        android:enabled="true"
+        android:icon="@drawable/ic_ploza_logo"
+        android:shortcutShortLabel="@string/shortcut_expense_short"
+        android:shortcutLongLabel="@string/shortcut_expense_long">
+        <intent
+            android:action="com.ploza.app.SHORTCUT_EXPENSE"
+            android:targetPackage="com.ploza.app"
+            android:targetClass="com.ploza.app.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="quick_income"
+        android:enabled="true"
+        android:icon="@drawable/ic_ploza_logo"
+        android:shortcutShortLabel="@string/shortcut_income_short"
+        android:shortcutLongLabel="@string/shortcut_income_long">
+        <intent
+            android:action="com.ploza.app.SHORTCUT_INCOME"
+            android:targetPackage="com.ploza.app"
+            android:targetClass="com.ploza.app.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="quick_detective"
+        android:enabled="true"
+        android:icon="@drawable/ic_ploza_logo"
+        android:shortcutShortLabel="@string/shortcut_detective_short"
+        android:shortcutLongLabel="@string/shortcut_detective_long">
+        <intent
+            android:action="com.ploza.app.SHORTCUT_DETECTIVE"
+            android:targetPackage="com.ploza.app"
+            android:targetClass="com.ploza.app.MainActivity" />
+    </shortcut>
+</shortcuts>

@@ -855,6 +855,7 @@ fun SettingsScreen(
 
     var showPinDialog by remember { mutableStateOf(false) }
     var showNotificationsSheet by remember { mutableStateOf(false) }
+    var showRecoveryCode by remember { mutableStateOf(false) }
     var editingTimePref by remember { mutableStateOf<NotificationPref?>(null) }
     var showExportDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
@@ -1131,6 +1132,32 @@ fun SettingsScreen(
                         onCheckedChange = onScreenPrivacyChange,
                         colors = SwitchDefaults.colors(checkedTrackColor = c.accentPrimary)
                     )
+                }
+
+                if (state.recoveryCode.isNotBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showRecoveryCode = !showRecoveryCode }
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Code de récupération PIN", style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
+                            Text(
+                                text = if (showRecoveryCode) state.recoveryCode else "PLZ-••••-•••• (appuyer pour afficher)",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (showRecoveryCode) c.textPrimary else c.textSecondary
+                            )
+                        }
+                        Icon(
+                            imageVector = if (showRecoveryCode) PlozaIconCatalog.Hidden else PlozaIconCatalog.Visible,
+                            contentDescription = "Afficher le code de récupération",
+                            tint = c.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(10.dp))

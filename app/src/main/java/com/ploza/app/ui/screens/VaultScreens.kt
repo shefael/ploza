@@ -678,7 +678,8 @@ fun VaultDetailScreen(
     onTransferToVault: (Vault, Long, String) -> ValidationResult,
     onReverseEntry: (LedgerEntry) -> ValidationResult,
     onUpdateVault: (String, Long?, Long?, DepositRhythm, ScheduleRule?) -> ValidationResult,
-    onSetArchived: (Boolean) -> Unit
+    onSetArchived: (Boolean) -> Unit,
+    onDeleteVault: (Boolean) -> ValidationResult = { ValidationResult.ok() }
 ) {
     val c = PlozaTheme.colors
     val vaultEntries = remember(entries, vault.id) { entries.filter { it.vaultId == vault.id } }
@@ -700,6 +701,8 @@ fun VaultDetailScreen(
     var showTransferDialog by remember { mutableStateOf(false) }
     var showEditDialog by remember { mutableStateOf(false) }
     var showGuidedPurchaseDialog by remember { mutableStateOf(false) }
+    var showDeleteVaultDialog by remember { mutableStateOf(false) }
+    var deleteVaultErr by remember { mutableStateOf<String?>(null) }
 
     val cadenceUnit = formatScheduleCadenceLabel(vault.rhythm, vault.scheduleRule, strings)
     val displayedMilestones = remember(vaultMilestones, showAllMilestones) {
@@ -732,6 +735,9 @@ fun VaultDetailScreen(
                             if (vault.isArchived) strings.unarchiveVaultBtn else strings.archiveVaultBtn,
                             tint = c.textPrimary
                         )
+                    }
+                    IconButton(onClick = { deleteVaultErr = null; showDeleteVaultDialog = true }) {
+                        Icon(PlozaIconCatalog.Delete, strings.delete, tint = c.error)
                     }
                 }
             }
@@ -1236,6 +1242,43 @@ fun VaultDetailScreen(
                 }) { Text(strings.save) }
             },
             dismissButton = { TextButton(onClick = { showEditDialog = false }) { Text(strings.cancel) } }
+        )
+    }
+
+    if (showDeleteVaultDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteVaultDialog = false },
+            title = { Text("Supprimer « ${vault.name} » ?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (balance > 0L) {
+                            "Ce coffre contient ${MoneyFormatter.format(balance, vault.currency)}. En le supprimant, ce solde sera automatiquement reversé dans votre Solde libre (${vault.currency.code})."
+                        } else {
+                            "Ce coffre et ses échéances planifiées seront définitivement supprimés."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = c.textSecondary
+                    )
+                    InlineValidationBanner(deleteVaultErr)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val res = onDeleteVault(true)
+                    if (res.isValid) {
+                        showDeleteVaultDialog = false
+                        onBack()
+                    } else {
+                        deleteVaultErr = res.errorMessage
+                    }
+                }) {
+                    Text(strings.delete, color = c.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteVaultDialog = false }) { Text(strings.cancel) }
+            }
         )
     }
 }
