@@ -44,7 +44,7 @@ interface SecurityPreferences {
     fun setAdConsentGranted(granted: Boolean)
     fun isAmountsMasked(): Boolean = false
     fun setAmountsMasked(masked: Boolean) {}
-    fun isScreenPrivacyEnabled(): Boolean = true
+    fun isScreenPrivacyEnabled(): Boolean = false
     fun setScreenPrivacyEnabled(enabled: Boolean) {}
     fun getOrCreateRecoveryCode(): String = "PLZ-0000-0000"
     fun verifyRecoveryCode(code: String): Boolean = false
@@ -113,7 +113,7 @@ class SecurityManager(context: Context) : SecurityPreferences {
     override fun isAmountsMasked(): Boolean = prefs.getBoolean(KEY_AMOUNTS_MASKED, false)
     override fun setAmountsMasked(masked: Boolean) = prefs.edit().putBoolean(KEY_AMOUNTS_MASKED, masked).apply()
 
-    override fun isScreenPrivacyEnabled(): Boolean = prefs.getBoolean(KEY_SCREEN_PRIVACY, true)
+    override fun isScreenPrivacyEnabled(): Boolean = prefs.getBoolean(KEY_SCREEN_PRIVACY, false)
     override fun setScreenPrivacyEnabled(enabled: Boolean) = prefs.edit().putBoolean(KEY_SCREEN_PRIVACY, enabled).apply()
 
     override fun getOrCreateRecoveryCode(): String {

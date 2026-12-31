@@ -249,9 +249,15 @@ fun PlozaApp(
         repository.clearBanner()
     }
 
-    LaunchedEffect(state.screenPrivacyEnabled, context) {
+    var hasSensitiveOverlay by remember { mutableStateOf(false) }
+    val topOverlay = overlayStack.lastOrNull()
+    val isPinScreen = (!state.onboardingDone && topOverlay == OverlayRoute.OnboardingPin) ||
+        (state.hasPin && !state.isUnlocked)
+    val shouldBlockScreenshots = isPinScreen || hasSensitiveOverlay || state.screenPrivacyEnabled
+
+    LaunchedEffect(shouldBlockScreenshots, context) {
         val window = (context as? Activity)?.window ?: return@LaunchedEffect
-        if (state.screenPrivacyEnabled) {
+        if (shouldBlockScreenshots) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -585,6 +591,7 @@ fun PlozaApp(
                                 onChangePin = repository::changePin,
                                 onBiometricChange = repository::setBiometricEnabled,
                                 onScreenPrivacyChange = repository::setScreenPrivacyEnabled,
+                                onSensitiveContentVisible = { hasSensitiveOverlay = it },
                                 onAdConsentChange = repository::setAdConsentGranted,
                                 onExportBackupBytes = repository::exportEncryptedBackupBytes,
                                 onImportBackupBytes = repository::importEncryptedBackupBytes,

@@ -786,4 +786,71 @@ class PlozaLedgerEngineTest {
         assertTrue(repo.state.value.isUnlocked)
         assertTrue(repo.unlockWithPin("9999"))
     }
+
+    @Test
+    fun v3_2_selectiveScreenshotDefault_and_freeVaultDurationAndCalendar() = runBlocking {
+        val today = LocalDate.of(2026, 12, 31).toEpochDay()
+        var nowMs = 20_000_000L
+        val store = InMemoryVaultStore()
+        val sec = FakeSecurityPreferences()
+        val repo = PlozaRepository(
+            appContext = null,
+            store = store,
+            security = sec,
+            ioDispatcher = Dispatchers.Unconfined,
+            clockEpochDay = { today },
+            clockMillis = { nowMs++ }
+        )
+        repo.awaitInitialized()
+
+        // 1. Par défaut, la restriction globale de captures d'écran est désactivée (autorisée sur les écrans d'argent)
+        assertFalse(repo.state.value.screenPrivacyEnabled)
+
+        // 2. Durée libre de 5 mois et 7 mois avec date de début personnalisée
+        val deadline5m = PlozaScheduleEngine.computeDeadlineEpochDay(today, 5, DurationUnit.MONTHS)
+        assertEquals(LocalDate.of(2027, 5, 31).toEpochDay(), deadline5m)
+
+        val deadline7m = PlozaScheduleEngine.computeDeadlineEpochDay(today, 7, DurationUnit.MONTHS)
+        assertEquals(LocalDate.of(2027, 7, 31).toEpochDay(), deadline7m)
+
+        val customStart = LocalDate.of(2027, 1, 10).toEpochDay()
+        val customEnd = PlozaScheduleEngine.computeDeadlineEpochDay(customStart, 7, DurationUnit.MONTHS)
+        assertEquals(LocalDate.of(2027, 8, 10).toEpochDay(), customEnd)
+
+        val biWeeklyRule = ScheduleRule(
+            frequency = ScheduleFrequency.WEEKLY_DAYS,
+            interval = 2,
+            occurrencesPerDay = 1,
+            daysOfWeek = listOf(2, 5) // Mardi & Vendredi toutes les 2 semaines
+        )
+        assertTrue(
+            repo.createVault(
+                name = "Caisse 7 mois",
+                currency = Currency.FC,
+                targetMinor = 700_000_00L,
+                deadlineEpochDay = customEnd,
+                rhythm = DepositRhythm.WEEKLY,
+                iconKey = "savings",
+                scheduleRule = biWeeklyRule,
+                startEpochDay = customStart
+            ).isValid
+        )
+        val created = repo.state.value.vaults.first { it.name == "Caisse 7 mois" }
+        val vaultMilestones = repo.state.value.milestones.filter { it.vaultId == created.id }
+        assertTrue(vaultMilestones.isNotEmpty())
+        assertTrue(vaultMilestones.all { it.dueEpochDay in customStart..customEnd })
+        assertEquals(700_000_00L, vaultMilestones.sumOf { it.plannedAmountMinor })
+
+        // 3. Date cible antérieure à la date de début -> refusée proprement
+        assertFalse(
+            repo.createVault(
+                name = "Invalide",
+                currency = Currency.USD,
+                targetMinor = 10_000L,
+                deadlineEpochDay = customStart - 1L,
+                rhythm = DepositRhythm.MONTHLY,
+                startEpochDay = customStart
+            ).isValid
+        )
+    }
 }

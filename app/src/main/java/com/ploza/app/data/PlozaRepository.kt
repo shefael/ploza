@@ -68,7 +68,7 @@ data class PlozaAppState(
     val indicativeRateFcPerUsd: Double = 2850.0,
     val adConsentGranted: Boolean = false,
     val amountsMasked: Boolean = false,
-    val screenPrivacyEnabled: Boolean = true,
+    val screenPrivacyEnabled: Boolean = false,
     val storeRecoveryNotice: String? = null,
     val recoveryCode: String = "",
     val lastBackupEpochDay: Long? = null,
@@ -1354,15 +1354,20 @@ class PlozaRepository(
         deadlineEpochDay: Long?,
         rhythm: DepositRhythm,
         iconKey: String = "savings",
-        scheduleRule: ScheduleRule? = null
+        scheduleRule: ScheduleRule? = null,
+        startEpochDay: Long = todayEpochDay()
     ): ValidationResult {
         if (name.isBlank()) return ValidationResult.error("Nom du coffre obligatoire.")
         if (targetMinor != null && targetMinor > MoneyFormatter.MAX_AMOUNT_MINOR) {
             return ValidationResult.error("Montant cible hors limite autorisée.")
         }
         val today = todayEpochDay()
+        val effectiveStart = startEpochDay.coerceAtLeast(today)
+        if (deadlineEpochDay != null && deadlineEpochDay < effectiveStart) {
+            return ValidationResult.error("La date cible doit être postérieure à la date de début.")
+        }
         val lang = _state.value.language
-        val normRule = scheduleRule?.let { PlozaScheduleEngine.normalizeRule(it, today) }
+        val normRule = scheduleRule?.let { PlozaScheduleEngine.normalizeRule(it, effectiveStart) }
         val draftVault = Vault(
             id = UUID.randomUUID().toString(),
             name = name.trim(),
@@ -1375,7 +1380,7 @@ class PlozaRepository(
             createdAtMillis = clockMillis(),
             scheduleRule = normRule
         )
-        val (totalCount, milestones) = PlozaScheduleEngine.buildMilestonesForVault(draftVault, today, lang)
+        val (totalCount, milestones) = PlozaScheduleEngine.buildMilestonesForVault(draftVault, effectiveStart, lang)
         val vault = draftVault.copy(totalPlannedOccurrences = totalCount.takeIf { it > 0 })
         mutateStoreSync(banner = "Coffre « ${vault.name} » créé.") { snap ->
             snap.copy(

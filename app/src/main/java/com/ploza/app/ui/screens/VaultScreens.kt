@@ -4,12 +4,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,22 +21,29 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,7 +53,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.ploza.app.data.PlozaAppState
 import com.ploza.app.domain.Currency
 import com.ploza.app.domain.DepositRhythm
@@ -76,7 +87,13 @@ import com.ploza.app.ui.components.StatusChip
 import com.ploza.app.ui.components.StatusTone
 import com.ploza.app.ui.components.formatEpochDay
 import com.ploza.app.ui.theme.PlozaTheme
+import java.time.Instant
 import java.time.LocalDate
+import java.time.Period
+import java.time.YearMonth
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * F04 — Liste des coffres strictement séparée par devise.
@@ -301,9 +318,359 @@ internal fun formatScheduleCadenceLabel(
     }
 }
 
+internal enum class DurationSelectionMode { DURATION, CALENDAR }
+internal enum class VaultRhythmTab { DAILY, WEEKLY, MONTHLY }
+internal enum class MonthlyScheduleMode { BY_DATE, BY_WEEKDAY }
+
+internal fun maxDurationForUnit(unit: DurationUnit): Int = when (unit) {
+    DurationUnit.DAYS -> PlozaScheduleEngine.MAX_HORIZON_DAYS.toInt()
+    DurationUnit.WEEKS -> 522
+    DurationUnit.MONTHS -> 120
+    DurationUnit.YEARS -> PlozaScheduleEngine.MAX_HORIZON_YEARS.toInt()
+}
+
+internal fun epochDayToUtcMillis(epochDay: Long): Long =
+    LocalDate.ofEpochDay(epochDay).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+
+internal fun utcMillisToEpochDay(millis: Long): Long =
+    Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate().toEpochDay()
+
+internal fun formatHumanDuration(startEpochDay: Long, endEpochDay: Long): String {
+    if (endEpochDay <= startEpochDay) return "0 jour"
+    val start = LocalDate.ofEpochDay(startEpochDay)
+    val end = LocalDate.ofEpochDay(endEpochDay)
+    val period = Period.between(start, end)
+    val parts = buildList {
+        if (period.years > 0) add(if (period.years == 1) "1 an" else "${period.years} ans")
+        if (period.months > 0) add("${period.months} mois")
+        if (period.days > 0) add(if (period.days == 1) "1 jour" else "${period.days} jours")
+    }
+    return if (parts.isEmpty()) "0 jour" else parts.joinToString(" et ")
+}
+
+@Composable
+private fun StepperNumberField(
+    valueText: String,
+    onValueTextChange: (String) -> Unit,
+    label: String,
+    minValue: Int,
+    maxValue: Int,
+    suffixLabel: String? = null,
+    modifier: Modifier = Modifier
+) {
+    val c = PlozaTheme.colors
+    val currentInt = valueText.toIntOrNull()
+    val canDec = (currentInt ?: minValue) > minValue
+    val canInc = (currentInt ?: minValue) < maxValue
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (canDec) c.subtleSurface else c.subtleSurface.copy(alpha = 0.5f))
+                .border(1.dp, c.borderDefault, RoundedCornerShape(12.dp))
+                .clickable(enabled = canDec) {
+                    val next = ((currentInt ?: minValue) - 1).coerceIn(minValue, maxValue)
+                    onValueTextChange(next.toString())
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "−",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = if (canDec) c.textPrimary else c.textTertiary
+            )
+        }
+
+        OutlinedTextField(
+            value = valueText,
+            onValueChange = { raw ->
+                val digits = raw.filter(Char::isDigit).take(4)
+                if (digits.isEmpty()) {
+                    onValueTextChange("")
+                } else {
+                    val clamped = digits.toIntOrNull()?.coerceAtMost(maxValue) ?: maxValue
+                    onValueTextChange(clamped.toString())
+                }
+            },
+            label = { Text(label) },
+            suffix = suffixLabel?.let { s -> { Text(s, color = c.textSecondary) } },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.weight(1f)
+        )
+
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (canInc) c.subtleSurface else c.subtleSurface.copy(alpha = 0.5f))
+                .border(1.dp, c.borderDefault, RoundedCornerShape(12.dp))
+                .clickable(enabled = canInc) {
+                    val next = ((currentInt ?: (minValue - 1)) + 1).coerceIn(minValue, maxValue)
+                    onValueTextChange(next.toString())
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "+",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = if (canInc) c.textPrimary else c.textTertiary
+            )
+        }
+    }
+}
+
+@Composable
+private fun WeekdaySelectorRow(
+    selectedDays: List<Int>,
+    onToggleDay: (Int) -> Unit
+) {
+    val c = PlozaTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        (1..7).forEach { dow ->
+            val active = dow in selectedDays
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (active) c.chipActiveBg else c.subtleSurface)
+                    .border(
+                        width = if (active) 1.5.dp else 1.dp,
+                        color = if (active) c.accentPrimary else c.borderDefault,
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    .clickable { onToggleDay(dow) }
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = dayOfWeekShortLabel(dow),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                    ),
+                    color = if (active) c.chipActiveFg else c.textSecondary,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PlozaCalendarDatePickerDialog(
+    initialEpochDay: Long,
+    minEpochDay: Long,
+    maxEpochDay: Long,
+    confirmLabel: String,
+    cancelLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: (Long) -> Unit
+) {
+    val safeInitial = initialEpochDay.coerceIn(minEpochDay, maxEpochDay)
+    val minMillis = remember(minEpochDay) { epochDayToUtcMillis(minEpochDay) }
+    val maxMillis = remember(maxEpochDay) { epochDayToUtcMillis(maxEpochDay) }
+    val minYear = remember(minEpochDay) { LocalDate.ofEpochDay(minEpochDay).year }
+    val maxYear = remember(maxEpochDay) { LocalDate.ofEpochDay(maxEpochDay).year }
+
+    val datePickerState = rememberDatePickerState(
+        initialSelectedDateMillis = epochDayToUtcMillis(safeInitial),
+        yearRange = minYear..maxYear,
+        selectableDates = object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long): Boolean {
+                return utcTimeMillis in minMillis..maxMillis
+            }
+
+            override fun isSelectableYear(year: Int): Boolean {
+                return year in minYear..maxYear
+            }
+        }
+    )
+
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val selectedMillis = datePickerState.selectedDateMillis
+                    if (selectedMillis != null) {
+                        onConfirm(utcMillisToEpochDay(selectedMillis).coerceIn(minEpochDay, maxEpochDay))
+                    } else {
+                        onDismiss()
+                    }
+                }
+            ) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(cancelLabel)
+            }
+        }
+    ) {
+        DatePicker(state = datePickerState)
+    }
+}
+
+@Composable
+private fun PlozaDepositCalendarPreviewDialog(
+    startEpochDay: Long,
+    deadlineEpochDay: Long,
+    eligibleEpochDays: List<Long>,
+    occurrencesPerDay: Int,
+    perDepositMinor: Long?,
+    currency: Currency,
+    strings: PlozaStrings,
+    onDismiss: () -> Unit
+) {
+    val c = PlozaTheme.colors
+    val eligibleSet = remember(eligibleEpochDays) { eligibleEpochDays.toSet() }
+    val startYm = remember(startEpochDay) { YearMonth.from(LocalDate.ofEpochDay(startEpochDay)) }
+    val endYm = remember(deadlineEpochDay) { YearMonth.from(LocalDate.ofEpochDay(deadlineEpochDay)) }
+    var visibleYm by remember(startYm) { mutableStateOf(startYm) }
+    val monthFormatter = remember { DateTimeFormatter.ofPattern("MMMM yyyy", Locale.FRENCH) }
+
+    val depositsInVisibleMonth = remember(visibleYm, eligibleEpochDays) {
+        eligibleEpochDays.count { epoch ->
+            val d = LocalDate.ofEpochDay(epoch)
+            d.year == visibleYm.year && d.monthValue == visibleYm.monthValue
+        } * occurrencesPerDay
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Calendrier des dépôts") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = { if (visibleYm.isAfter(startYm)) visibleYm = visibleYm.minusMonths(1) },
+                        enabled = visibleYm.isAfter(startYm)
+                    ) { Text("‹ Préc.") }
+
+                    Text(
+                        text = visibleYm.format(monthFormatter).replaceFirstChar { it.uppercase() },
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = c.textPrimary
+                    )
+
+                    TextButton(
+                        onClick = { if (visibleYm.isBefore(endYm)) visibleYm = visibleYm.plusMonths(1) },
+                        enabled = visibleYm.isBefore(endYm)
+                    ) { Text("Suiv. ›") }
+                }
+
+                // En-tête jours de la semaine (Lun -> Dim)
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    (1..7).forEach { dow ->
+                        Text(
+                            text = dayOfWeekShortLabel(dow).take(2),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = c.textSecondary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                val firstDayOffset = visibleYm.atDay(1).dayOfWeek.value - 1
+                val daysInMonth = visibleYm.lengthOfMonth()
+                val totalCells = firstDayOffset + daysInMonth
+                val rows = (totalCells + 6) / 7
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (r in 0 until rows) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            for (col in 0 until 7) {
+                                val cellIndex = r * 7 + col
+                                val dayNum = cellIndex - firstDayOffset + 1
+                                if (dayNum !in 1..daysInMonth) {
+                                    Spacer(modifier = Modifier.weight(1f).aspectRatio(1f))
+                                } else {
+                                    val epoch = visibleYm.atDay(dayNum).toEpochDay()
+                                    val isDepositDay = epoch in eligibleSet
+                                    val isTargetDay = epoch == deadlineEpochDay
+                                    val isInRange = epoch in startEpochDay..deadlineEpochDay
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .aspectRatio(1f)
+                                            .clip(CircleShape)
+                                            .background(
+                                                when {
+                                                    isDepositDay -> c.accentPrimary
+                                                    isTargetDay -> c.subtleSurface
+                                                    else -> c.cardSurface
+                                                }
+                                            )
+                                            .then(
+                                                if (isTargetDay && !isDepositDay) {
+                                                    Modifier.border(1.5.dp, c.accentPrimary, CircleShape)
+                                                } else Modifier
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = dayNum.toString(),
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontSize = 11.sp,
+                                                fontWeight = if (isDepositDay || isTargetDay) FontWeight.Bold else FontWeight.Normal
+                                            ),
+                                            color = when {
+                                                isDepositDay -> c.onCta
+                                                isInRange -> c.textPrimary
+                                                else -> c.textTertiary
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = c.borderDefault)
+                Text(
+                    text = "$depositsInVisibleMonth dépôt(s) ce mois · ${eligibleEpochDays.size * occurrencesPerDay} au total",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = c.textSecondary
+                )
+                if (perDepositMinor != null) {
+                    Text(
+                        text = "Montant estimé : ${MoneyFormatter.format(perDepositMinor, currency)} / dépôt",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = c.textPrimary
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(strings.close) }
+        }
+    )
+}
+
 /**
- * V3 — Création d'un coffre avec sélecteur libre de durée (Jours, Semaines, Mois, Années jusqu'à 10 ans)
- * et fréquences avancées (multi-occurrences/jour, jours précis de la semaine, occurrences mensuelles ciblées).
+ * V3.2 — Création d'un coffre avec liberté totale sur le calendrier (date de début, durée libre
+ * avec +/- ou saisie directe jusqu'à 10 ans, sélecteur de date calendrier Material 3, intervalle
+ * personnalisable et aperçu calendaire des jours de dépôt).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -318,11 +685,14 @@ fun VaultCreateScreen(
         deadlineEpochDay: Long?,
         rhythm: DepositRhythm,
         iconKey: String,
-        scheduleRule: ScheduleRule?
+        scheduleRule: ScheduleRule?,
+        startEpochDay: Long
     ) -> ValidationResult
 ) {
     val c = PlozaTheme.colors
-    val todayDate = remember(todayEpochDay) { LocalDate.ofEpochDay(todayEpochDay) }
+    val maxHorizonEpoch = remember(todayEpochDay) {
+        LocalDate.ofEpochDay(todayEpochDay).plusYears(PlozaScheduleEngine.MAX_HORIZON_YEARS).toEpochDay()
+    }
 
     var name by remember { mutableStateOf("") }
     var iconKey by remember { mutableStateOf("savings") }
@@ -330,63 +700,105 @@ fun VaultCreateScreen(
     var withTarget by remember { mutableStateOf(true) }
     var targetText by remember { mutableStateOf("") }
 
-    // Durée libre (jusqu'à 10 ans)
-    var durationUnit by remember { mutableStateOf(DurationUnit.MONTHS) }
-    var durationValueText by remember { mutableStateOf("3") }
+    // Date de début (libre, par défaut aujourd'hui)
+    var startEpochDay by remember { mutableLongStateOf(todayEpochDay) }
+    val startDate = remember(startEpochDay) { LocalDate.ofEpochDay(startEpochDay) }
 
-    // Règle de récurrence V3
-    var frequency by remember { mutableStateOf(ScheduleFrequency.WEEKLY_DAYS) }
+    // Mode durée libre vs calendrier direct (synchronisés)
+    var durationMode by remember { mutableStateOf(DurationSelectionMode.DURATION) }
+    var durationUnit by remember { mutableStateOf(DurationUnit.MONTHS) }
+    var durationValueText by remember { mutableStateOf("5") }
+    var customDeadlineEpochDay by remember {
+        mutableLongStateOf(PlozaScheduleEngine.computeDeadlineEpochDay(todayEpochDay, 5, DurationUnit.MONTHS))
+    }
+
+    var showStartDatePicker by remember { mutableStateOf(false) }
+    var showTargetDatePicker by remember { mutableStateOf(false) }
+    var showCalendarPreview by remember { mutableStateOf(false) }
+
+    // Règle de récurrence libre (Jour / Semaine / Mois + intervalle + jours précis)
+    var rhythmTab by remember { mutableStateOf(VaultRhythmTab.WEEKLY) }
+    var monthlyMode by remember { mutableStateOf(MonthlyScheduleMode.BY_DATE) }
+    var intervalText by remember { mutableStateOf("1") }
     var occurrencesPerDay by remember { mutableIntStateOf(1) }
-    val selectedDaysOfWeek = remember { mutableStateListOf(todayDate.dayOfWeek.value) }
-    var anchorDayOfMonthText by remember { mutableStateOf(todayDate.dayOfMonth.toString()) }
-    val selectedMonthlyOrdinals = remember { mutableStateListOf<Int>() } // vide = toutes les occurrences du mois
+    val selectedDaysOfWeek = remember { mutableStateListOf(LocalDate.ofEpochDay(todayEpochDay).dayOfWeek.value) }
+    var anchorDayOfMonthText by remember { mutableStateOf(LocalDate.ofEpochDay(todayEpochDay).dayOfMonth.toString()) }
+    var showDayOfMonthGrid by remember { mutableStateOf(false) }
+    val selectedMonthlyOrdinals = remember { mutableStateListOf<Int>() }
 
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val targetMinor = if (withTarget) MoneyFormatter.parseToMinor(targetText) else null
     val parsedDuration = durationValueText.toIntOrNull()?.takeIf { it > 0 }
-    val deadlineEpoch = if (withTarget && parsedDuration != null) {
-        PlozaScheduleEngine.computeDeadlineEpochDay(todayEpochDay, parsedDuration, durationUnit)
-    } else null
-
-    val mappedRhythm = when (frequency) {
-        ScheduleFrequency.DAILY -> DepositRhythm.DAILY
-        ScheduleFrequency.WEEKLY_DAYS -> DepositRhythm.WEEKLY
-        ScheduleFrequency.MONTHLY_DATE, ScheduleFrequency.MONTHLY_WEEKDAYS -> DepositRhythm.MONTHLY
+    val maxDeadlineForStart = remember(startEpochDay) {
+        LocalDate.ofEpochDay(startEpochDay).plusYears(PlozaScheduleEngine.MAX_HORIZON_YEARS).toEpochDay()
     }
+
+    val deadlineEpoch: Long? = if (!withTarget) {
+        null
+    } else when (durationMode) {
+        DurationSelectionMode.DURATION -> parsedDuration?.let {
+            PlozaScheduleEngine.computeDeadlineEpochDay(startEpochDay, it, durationUnit)
+        }
+        DurationSelectionMode.CALENDAR -> customDeadlineEpochDay.coerceIn(startEpochDay + 1L, maxDeadlineForStart)
+    }
+
+    val frequency = when (rhythmTab) {
+        VaultRhythmTab.DAILY -> ScheduleFrequency.DAILY
+        VaultRhythmTab.WEEKLY -> ScheduleFrequency.WEEKLY_DAYS
+        VaultRhythmTab.MONTHLY -> when (monthlyMode) {
+            MonthlyScheduleMode.BY_DATE -> ScheduleFrequency.MONTHLY_DATE
+            MonthlyScheduleMode.BY_WEEKDAY -> ScheduleFrequency.MONTHLY_WEEKDAYS
+        }
+    }
+
+    val mappedRhythm = when (rhythmTab) {
+        VaultRhythmTab.DAILY -> DepositRhythm.DAILY
+        VaultRhythmTab.WEEKLY -> DepositRhythm.WEEKLY
+        VaultRhythmTab.MONTHLY -> DepositRhythm.MONTHLY
+    }
+
+    val parsedInterval = intervalText.toIntOrNull()?.coerceIn(1, 30) ?: 1
 
     val scheduleRule = remember(
         withTarget,
         frequency,
+        parsedInterval,
         occurrencesPerDay,
         selectedDaysOfWeek.toList(),
         anchorDayOfMonthText,
-        selectedMonthlyOrdinals.toList()
+        selectedMonthlyOrdinals.toList(),
+        startEpochDay
     ) {
         if (!withTarget) null
         else PlozaScheduleEngine.normalizeRule(
             ScheduleRule(
                 frequency = frequency,
-                interval = 1,
+                interval = parsedInterval,
                 occurrencesPerDay = occurrencesPerDay,
                 daysOfWeek = selectedDaysOfWeek.toList(),
-                anchorDayOfMonth = anchorDayOfMonthText.toIntOrNull()?.coerceIn(1, 31) ?: todayDate.dayOfMonth,
+                anchorDayOfMonth = anchorDayOfMonthText.toIntOrNull()?.coerceIn(1, 31) ?: startDate.dayOfMonth,
                 monthlyWeekOrdinals = selectedMonthlyOrdinals.toList()
             ),
-            todayEpochDay
+            startEpochDay
         )
     }
 
-    val totalOccurrences = remember(deadlineEpoch, scheduleRule) {
+    val eligibleDays = remember(startEpochDay, deadlineEpoch, scheduleRule) {
         if (deadlineEpoch != null && scheduleRule != null) {
-            PlozaScheduleEngine.countTotalOccurrences(todayEpochDay, deadlineEpoch, scheduleRule)
+            PlozaScheduleEngine.generateEligibleEpochDays(startEpochDay, deadlineEpoch, scheduleRule)
+        } else emptyList()
+    }
+    val totalOccurrences = remember(eligibleDays, scheduleRule) {
+        if (scheduleRule != null && eligibleDays.isNotEmpty()) {
+            (eligibleDays.size * scheduleRule.occurrencesPerDay).coerceAtLeast(1)
         } else null
     }
-    val previewRhythm = remember(targetMinor, deadlineEpoch, mappedRhythm, scheduleRule) {
+    val previewRhythm = remember(targetMinor, deadlineEpoch, startEpochDay, mappedRhythm, scheduleRule) {
         PlozaLedgerEngine.previewRequiredRhythmMinor(
             targetMinor = targetMinor,
             deadlineEpochDay = deadlineEpoch,
-            startEpochDay = todayEpochDay,
+            startEpochDay = startEpochDay,
             rhythm = mappedRhythm,
             scheduleRule = scheduleRule
         )
@@ -458,59 +870,174 @@ fun VaultCreateScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(16.dp))
                     Text(
-                        text = "Durée libre (jusqu'à 10 ans)",
-                        style = MaterialTheme.typography.labelLarge,
+                        text = "Durée & Calendrier (libre jusqu'à 10 ans)",
+                        style = MaterialTheme.typography.titleMedium,
                         color = c.textPrimary
                     )
                     Spacer(Modifier.height(8.dp))
-                    SegmentedPillRow(
-                        items = DurationUnit.entries,
-                        selected = durationUnit,
-                        label = ::durationUnitLabel,
-                        onSelect = { newUnit ->
-                            durationUnit = newUnit
-                            durationValueText = when (newUnit) {
-                                DurationUnit.DAYS -> "30"
-                                DurationUnit.WEEKS -> "12"
-                                DurationUnit.MONTHS -> "6"
-                                DurationUnit.YEARS -> "1"
+
+                    // Date de début cliquable
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(c.subtleSurface)
+                            .border(1.dp, c.borderDefault, RoundedCornerShape(12.dp))
+                            .clickable { showStartDatePicker = true }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                PlozaIconCatalog.CalendarDay,
+                                contentDescription = null,
+                                tint = c.accentPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text("Date de début", style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
+                                Text(
+                                    text = formatEpochDay(startEpochDay, todayEpochDay, strings),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = c.textPrimary
+                                )
                             }
                         }
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = durationValueText,
-                        onValueChange = { durationValueText = it.filter(Char::isDigit).take(4) },
-                        label = { Text("Nombre de ${durationUnitLabel(durationUnit).lowercase()}") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    val presets = when (durationUnit) {
-                        DurationUnit.DAYS -> listOf(7, 15, 30, 90, 180, 365)
-                        DurationUnit.WEEKS -> listOf(4, 8, 12, 26, 52, 104)
-                        DurationUnit.MONTHS -> listOf(1, 3, 6, 12, 24, 60)
-                        DurationUnit.YEARS -> listOf(1, 2, 3, 5, 8, 10)
+                        Text("Modifier", style = MaterialTheme.typography.labelLarge, color = c.accentPrimary)
                     }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        presets.forEach { preset ->
-                            StatusChip(
-                                text = "$preset ${durationUnitLabel(durationUnit).lowercase()}",
-                                tone = if (durationValueText == preset.toString()) StatusTone.ACCENT else StatusTone.NEUTRAL,
-                                onClick = { durationValueText = preset.toString() }
-                            )
+
+                    Spacer(Modifier.height(10.dp))
+                    SegmentedPillRow(
+                        items = DurationSelectionMode.entries,
+                        selected = durationMode,
+                        label = { mode ->
+                            when (mode) {
+                                DurationSelectionMode.DURATION -> "Par durée"
+                                DurationSelectionMode.CALENDAR -> "Sur le calendrier"
+                            }
+                        },
+                        onSelect = { newMode ->
+                            if (newMode == DurationSelectionMode.CALENDAR && deadlineEpoch != null) {
+                                customDeadlineEpochDay = deadlineEpoch
+                            }
+                            durationMode = newMode
+                        }
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+                    if (durationMode == DurationSelectionMode.DURATION) {
+                        SegmentedPillRow(
+                            items = DurationUnit.entries,
+                            selected = durationUnit,
+                            label = ::durationUnitLabel,
+                            onSelect = { newUnit ->
+                                durationUnit = newUnit
+                                val cur = durationValueText.toIntOrNull()
+                                val maxForUnit = maxDurationForUnit(newUnit)
+                                if (cur == null || cur <= 0 || cur > maxForUnit) {
+                                    durationValueText = when (newUnit) {
+                                        DurationUnit.DAYS -> "30"
+                                        DurationUnit.WEEKS -> "12"
+                                        DurationUnit.MONTHS -> "5"
+                                        DurationUnit.YEARS -> "1"
+                                    }
+                                }
+                            }
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        StepperNumberField(
+                            valueText = durationValueText,
+                            onValueTextChange = { newVal ->
+                                durationValueText = newVal
+                                newVal.toIntOrNull()?.takeIf { it > 0 }?.let { n ->
+                                    customDeadlineEpochDay = PlozaScheduleEngine.computeDeadlineEpochDay(
+                                        startEpochDay,
+                                        n,
+                                        durationUnit
+                                    )
+                                }
+                            },
+                            label = "Nombre libre de ${durationUnitLabel(durationUnit).lowercase()}",
+                            minValue = 1,
+                            maxValue = maxDurationForUnit(durationUnit),
+                            suffixLabel = durationUnitLabel(durationUnit).lowercase()
+                        )
+                    } else {
+                        val effectiveTarget = deadlineEpoch ?: (startEpochDay + 30L)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(c.subtleSurface)
+                                .border(1.dp, c.accentPrimary, RoundedCornerShape(12.dp))
+                                .clickable { showTargetDatePicker = true }
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(
+                                    PlozaIconCatalog.NavPlanning,
+                                    contentDescription = null,
+                                    tint = c.accentPrimary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text("Date cible choisie", style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
+                                    Text(
+                                        text = formatEpochDay(effectiveTarget, todayEpochDay, strings),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = c.textPrimary
+                                    )
+                                    Text(
+                                        text = "Durée : ${formatHumanDuration(startEpochDay, effectiveTarget)} (${effectiveTarget - startEpochDay} jours)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = c.textSecondary
+                                    )
+                                }
+                            }
+                            Text("Calendrier", style = MaterialTheme.typography.labelLarge, color = c.accentPrimary)
                         }
                     }
+
                     if (deadlineEpoch != null) {
                         Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "Date cible : ${formatEpochDay(deadlineEpoch, todayEpochDay, strings)}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = c.textSecondary
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Fin : ${formatEpochDay(deadlineEpoch, todayEpochDay, strings)} · ${formatHumanDuration(startEpochDay, deadlineEpoch)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = c.textSecondary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (durationMode == DurationSelectionMode.DURATION) {
+                                TextButton(
+                                    onClick = {
+                                        customDeadlineEpochDay = deadlineEpoch
+                                        durationMode = DurationSelectionMode.CALENDAR
+                                        showTargetDatePicker = true
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                ) {
+                                    Icon(
+                                        PlozaIconCatalog.NavPlanning,
+                                        contentDescription = null,
+                                        tint = c.accentPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Calendrier", color = c.accentPrimary, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -520,86 +1047,166 @@ fun VaultCreateScreen(
                     Text(strings.depositRhythmLabel, style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
                     Spacer(Modifier.height(10.dp))
                     SegmentedPillRow(
-                        items = ScheduleFrequency.entries,
-                        selected = frequency,
-                        label = { freq ->
-                            when (freq) {
-                                ScheduleFrequency.DAILY -> "Jour"
-                                ScheduleFrequency.WEEKLY_DAYS -> "Semaine"
-                                ScheduleFrequency.MONTHLY_DATE -> "Mois (Date)"
-                                ScheduleFrequency.MONTHLY_WEEKDAYS -> "Mois (Jours)"
+                        items = VaultRhythmTab.entries,
+                        selected = rhythmTab,
+                        label = { tab ->
+                            when (tab) {
+                                VaultRhythmTab.DAILY -> "Jour"
+                                VaultRhythmTab.WEEKLY -> "Semaine"
+                                VaultRhythmTab.MONTHLY -> "Mois"
                             }
                         },
-                        onSelect = { freq ->
-                            frequency = freq
-                            if (freq == ScheduleFrequency.MONTHLY_WEEKDAYS && selectedDaysOfWeek.isEmpty()) {
-                                selectedDaysOfWeek.add(6) // Samedi par défaut
+                        onSelect = { tab ->
+                            rhythmTab = tab
+                            if (tab != VaultRhythmTab.DAILY && selectedDaysOfWeek.isEmpty()) {
+                                selectedDaysOfWeek.add(startDate.dayOfWeek.value)
                             }
                         }
                     )
 
-                    if (frequency == ScheduleFrequency.WEEKLY_DAYS || frequency == ScheduleFrequency.MONTHLY_WEEKDAYS) {
+                    Spacer(Modifier.height(12.dp))
+                    val intervalUnitWord = when (rhythmTab) {
+                        VaultRhythmTab.DAILY -> if (parsedInterval == 1) "jour" else "jours"
+                        VaultRhythmTab.WEEKLY -> if (parsedInterval == 1) "semaine" else "semaines"
+                        VaultRhythmTab.MONTHLY -> "mois"
+                    }
+                    StepperNumberField(
+                        valueText = intervalText,
+                        onValueTextChange = { intervalText = it },
+                        label = "Fréquence (tous les N $intervalUnitWord)",
+                        minValue = 1,
+                        maxValue = 30,
+                        suffixLabel = intervalUnitWord
+                    )
+
+                    if (rhythmTab == VaultRhythmTab.WEEKLY) {
                         Spacer(Modifier.height(12.dp))
                         Text(
-                            text = "Jours précis de dépôt",
+                            text = "Choisissez vos jours de la semaine",
                             style = MaterialTheme.typography.labelMedium,
                             color = c.textSecondary
                         )
                         Spacer(Modifier.height(6.dp))
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            (1..7).forEach { dow ->
-                                val active = dow in selectedDaysOfWeek
-                                StatusChip(
-                                    text = dayOfWeekShortLabel(dow),
-                                    tone = if (active) StatusTone.ACCENT else StatusTone.NEUTRAL,
-                                    onClick = {
-                                        if (active) {
-                                            if (selectedDaysOfWeek.size > 1) selectedDaysOfWeek.remove(dow)
-                                        } else {
-                                            selectedDaysOfWeek.add(dow)
-                                        }
-                                    }
+                        WeekdaySelectorRow(
+                            selectedDays = selectedDaysOfWeek,
+                            onToggleDay = { dow ->
+                                if (dow in selectedDaysOfWeek) {
+                                    if (selectedDaysOfWeek.size > 1) selectedDaysOfWeek.remove(dow)
+                                } else {
+                                    selectedDaysOfWeek.add(dow)
+                                }
+                            }
+                        )
+                    }
+
+                    if (rhythmTab == VaultRhythmTab.MONTHLY) {
+                        Spacer(Modifier.height(12.dp))
+                        SegmentedPillRow(
+                            items = MonthlyScheduleMode.entries,
+                            selected = monthlyMode,
+                            label = { mode ->
+                                when (mode) {
+                                    MonthlyScheduleMode.BY_DATE -> "Par date (1–31)"
+                                    MonthlyScheduleMode.BY_WEEKDAY -> "Par jour (Lun–Dim)"
+                                }
+                            },
+                            onSelect = { monthlyMode = it }
+                        )
+
+                        if (monthlyMode == MonthlyScheduleMode.BY_DATE) {
+                            Spacer(Modifier.height(10.dp))
+                            StepperNumberField(
+                                valueText = anchorDayOfMonthText,
+                                onValueTextChange = { anchorDayOfMonthText = it },
+                                label = "Jour du mois (1 à 31 · ajusté auto fév/30)",
+                                minValue = 1,
+                                maxValue = 31
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            TextButton(
+                                onClick = { showDayOfMonthGrid = !showDayOfMonthGrid },
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                            ) {
+                                Text(
+                                    text = if (showDayOfMonthGrid) "Masquer la grille des jours" else "Choisir sur la grille (1–31)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = c.accentPrimary
                                 )
                             }
-                        }
-                    }
-
-                    if (frequency == ScheduleFrequency.MONTHLY_DATE) {
-                        Spacer(Modifier.height(12.dp))
-                        OutlinedTextField(
-                            value = anchorDayOfMonthText,
-                            onValueChange = { anchorDayOfMonthText = it.filter(Char::isDigit).take(2) },
-                            label = { Text("Jour du mois (1 à 31 · ajusté auto fév/30)") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-
-                    if (frequency == ScheduleFrequency.MONTHLY_WEEKDAYS) {
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            text = "Occurrences du mois (vide = toutes)",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = c.textSecondary
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            StatusChip(
-                                text = "Tous",
-                                tone = if (selectedMonthlyOrdinals.isEmpty()) StatusTone.ACCENT else StatusTone.NEUTRAL,
-                                onClick = { selectedMonthlyOrdinals.clear() }
-                            )
-                            listOf(1, 2, 3, 4).forEach { ord ->
-                                val active = ord in selectedMonthlyOrdinals
-                                StatusChip(
-                                    text = if (ord == 1) "1er" else "${ord}e",
-                                    tone = if (active) StatusTone.ACCENT else StatusTone.NEUTRAL,
-                                    onClick = {
-                                        if (active) selectedMonthlyOrdinals.remove(ord)
-                                        else selectedMonthlyOrdinals.add(ord)
+                            if (showDayOfMonthGrid) {
+                                Spacer(Modifier.height(4.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    (1..31).forEach { dayNum ->
+                                        val active = anchorDayOfMonthText.toIntOrNull() == dayNum
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(if (active) c.chipActiveBg else c.subtleSurface)
+                                                .border(
+                                                    1.dp,
+                                                    if (active) c.accentPrimary else c.borderDefault,
+                                                    RoundedCornerShape(10.dp)
+                                                )
+                                                .clickable { anchorDayOfMonthText = dayNum.toString() },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = dayNum.toString(),
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                                ),
+                                                color = if (active) c.chipActiveFg else c.textPrimary
+                                            )
+                                        }
                                     }
+                                }
+                            }
+                        } else {
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = "Jours de la semaine dans le mois",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = c.textSecondary
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            WeekdaySelectorRow(
+                                selectedDays = selectedDaysOfWeek,
+                                onToggleDay = { dow ->
+                                    if (dow in selectedDaysOfWeek) {
+                                        if (selectedDaysOfWeek.size > 1) selectedDaysOfWeek.remove(dow)
+                                    } else {
+                                        selectedDaysOfWeek.add(dow)
+                                    }
+                                }
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = "Semaines du mois (vide = toutes)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = c.textSecondary
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                StatusChip(
+                                    text = "Toutes",
+                                    tone = if (selectedMonthlyOrdinals.isEmpty()) StatusTone.ACCENT else StatusTone.NEUTRAL,
+                                    onClick = { selectedMonthlyOrdinals.clear() }
                                 )
+                                listOf(1, 2, 3, 4).forEach { ord ->
+                                    val active = ord in selectedMonthlyOrdinals
+                                    StatusChip(
+                                        text = if (ord == 1) "1er" else "${ord}e",
+                                        tone = if (active) StatusTone.ACCENT else StatusTone.NEUTRAL,
+                                        onClick = {
+                                            if (active) selectedMonthlyOrdinals.remove(ord)
+                                            else selectedMonthlyOrdinals.add(ord)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -622,7 +1229,7 @@ fun VaultCreateScreen(
                     }
                 }
 
-                if (previewRhythm != null && totalOccurrences != null) {
+                if (deadlineEpoch != null && totalOccurrences != null) {
                     PlozaCard(backgroundColor = c.subtleSurface, borderColor = c.borderStrong) {
                         Text(
                             text = "${strings.requiredRhythmPreview} · $totalOccurrences dépôt(s) au total",
@@ -630,12 +1237,31 @@ fun VaultCreateScreen(
                             color = c.textSecondary
                         )
                         Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "${MoneyFormatter.format(previewRhythm, currency)} / ${formatScheduleCadenceLabel(mappedRhythm, scheduleRule, strings)}",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = c.textPrimary
-                        )
-                        Spacer(Modifier.height(4.dp))
+                        if (previewRhythm != null) {
+                            Text(
+                                text = "${MoneyFormatter.format(previewRhythm, currency)} / ${formatScheduleCadenceLabel(mappedRhythm, scheduleRule, strings)}",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = c.textPrimary
+                            )
+                            Spacer(Modifier.height(4.dp))
+                        }
+                        if (eligibleDays.isNotEmpty()) {
+                            val firstDates = eligibleDays.take(3).joinToString(" · ") {
+                                formatEpochDay(it, todayEpochDay, strings)
+                            }
+                            Text(
+                                text = "Premiers dépôts : $firstDates${if (eligibleDays.size > 3) " …" else ""}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = c.textSecondary
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            PlozaOutlineButton(
+                                text = "Voir le calendrier des dépôts",
+                                icon = PlozaIconCatalog.NavPlanning,
+                                onClick = { showCalendarPreview = true }
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
                         Text(
                             text = strings.manualCheckboxesNote,
                             style = MaterialTheme.typography.labelMedium,
@@ -650,12 +1276,76 @@ fun VaultCreateScreen(
             PlozaPrimaryButton(
                 text = strings.createVaultTitle,
                 onClick = {
-                    val res = onCreate(name, currency, targetMinor, deadlineEpoch, mappedRhythm, iconKey, scheduleRule)
+                    val res = onCreate(
+                        name,
+                        currency,
+                        targetMinor,
+                        deadlineEpoch,
+                        mappedRhythm,
+                        iconKey,
+                        scheduleRule,
+                        startEpochDay
+                    )
                     if (res.isValid) onBack() else errorMsg = res.errorMessage
                 }
             )
             Spacer(Modifier.height(16.dp))
         }
+    }
+
+    if (showStartDatePicker) {
+        PlozaCalendarDatePickerDialog(
+            initialEpochDay = startEpochDay,
+            minEpochDay = todayEpochDay,
+            maxEpochDay = maxHorizonEpoch,
+            confirmLabel = strings.confirm,
+            cancelLabel = strings.cancel,
+            onDismiss = { showStartDatePicker = false },
+            onConfirm = { pickedStart ->
+                startEpochDay = pickedStart
+                val pickedDate = LocalDate.ofEpochDay(pickedStart)
+                if (durationMode == DurationSelectionMode.CALENDAR && customDeadlineEpochDay <= pickedStart) {
+                    customDeadlineEpochDay = PlozaScheduleEngine.computeDeadlineEpochDay(
+                        pickedStart,
+                        1,
+                        DurationUnit.MONTHS
+                    )
+                }
+                if (anchorDayOfMonthText.isBlank()) {
+                    anchorDayOfMonthText = pickedDate.dayOfMonth.toString()
+                }
+                showStartDatePicker = false
+            }
+        )
+    }
+
+    if (showTargetDatePicker) {
+        PlozaCalendarDatePickerDialog(
+            initialEpochDay = deadlineEpoch ?: (startEpochDay + 30L),
+            minEpochDay = startEpochDay + 1L,
+            maxEpochDay = maxDeadlineForStart,
+            confirmLabel = strings.confirm,
+            cancelLabel = strings.cancel,
+            onDismiss = { showTargetDatePicker = false },
+            onConfirm = { pickedEnd ->
+                customDeadlineEpochDay = pickedEnd
+                durationMode = DurationSelectionMode.CALENDAR
+                showTargetDatePicker = false
+            }
+        )
+    }
+
+    if (showCalendarPreview && deadlineEpoch != null && eligibleDays.isNotEmpty()) {
+        PlozaDepositCalendarPreviewDialog(
+            startEpochDay = startEpochDay,
+            deadlineEpochDay = deadlineEpoch,
+            eligibleEpochDays = eligibleDays,
+            occurrencesPerDay = scheduleRule?.occurrencesPerDay ?: 1,
+            perDepositMinor = previewRhythm,
+            currency = currency,
+            strings = strings,
+            onDismiss = { showCalendarPreview = false }
+        )
     }
 }
 
@@ -1165,17 +1855,31 @@ fun VaultDetailScreen(
     }
 
     if (showEditDialog) {
+        val maxEditDeadline = remember(todayEpochDay) {
+            LocalDate.ofEpochDay(todayEpochDay).plusYears(PlozaScheduleEngine.MAX_HORIZON_YEARS).toEpochDay()
+        }
         var editName by remember { mutableStateOf(vault.name) }
         var editTarget by remember { mutableStateOf(vault.targetMinor?.let { MoneyFormatter.formatBare(it).replace(" ", "") } ?: "") }
-        var editUnit by remember { mutableStateOf(DurationUnit.DAYS) }
-        var editDurationVal by remember {
-            mutableStateOf(
-                vault.deadlineEpochDay?.let { (it - todayEpochDay).coerceAtLeast(1L).toString() } ?: ""
+        var editDurationMode by remember { mutableStateOf(DurationSelectionMode.CALENDAR) }
+        var editUnit by remember { mutableStateOf(DurationUnit.MONTHS) }
+        var editDurationVal by remember { mutableStateOf("5") }
+        var editCustomDeadline by remember {
+            mutableLongStateOf(
+                (vault.deadlineEpochDay ?: PlozaScheduleEngine.computeDeadlineEpochDay(todayEpochDay, 5, DurationUnit.MONTHS))
+                    .coerceIn(todayEpochDay + 1L, maxEditDeadline)
             )
         }
+        var showEditCalendarPicker by remember { mutableStateOf(false) }
         var editRhythm by remember { mutableStateOf(vault.rhythm) }
         var editPerDay by remember { mutableIntStateOf(vault.scheduleRule?.occurrencesPerDay ?: 1) }
         var editErr by remember { mutableStateOf<String?>(null) }
+
+        val effectiveEditDeadline: Long? = when (editDurationMode) {
+            DurationSelectionMode.DURATION -> editDurationVal.toIntOrNull()?.takeIf { it > 0 }?.let {
+                PlozaScheduleEngine.computeDeadlineEpochDay(todayEpochDay, it, editUnit)
+            }
+            DurationSelectionMode.CALENDAR -> editCustomDeadline
+        }
 
         AlertDialog(
             onDismissRequest = { showEditDialog = false },
@@ -1183,7 +1887,7 @@ fun VaultDetailScreen(
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedTextField(value = editName, onValueChange = { editName = it }, label = { Text(strings.vaultNameMandatory) }, singleLine = true)
                     OutlinedTextField(
@@ -1194,18 +1898,53 @@ fun VaultDetailScreen(
                         singleLine = true
                     )
                     SegmentedPillRow(
-                        items = DurationUnit.entries,
-                        selected = editUnit,
-                        label = ::durationUnitLabel,
-                        onSelect = { editUnit = it }
+                        items = DurationSelectionMode.entries,
+                        selected = editDurationMode,
+                        label = { m -> if (m == DurationSelectionMode.DURATION) "Par durée" else "Calendrier" },
+                        onSelect = { editDurationMode = it }
                     )
-                    OutlinedTextField(
-                        value = editDurationVal,
-                        onValueChange = { editDurationVal = it.filter(Char::isDigit).take(4) },
-                        label = { Text("Durée restante (${durationUnitLabel(editUnit).lowercase()})") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true
-                    )
+                    if (editDurationMode == DurationSelectionMode.DURATION) {
+                        SegmentedPillRow(
+                            items = DurationUnit.entries,
+                            selected = editUnit,
+                            label = ::durationUnitLabel,
+                            onSelect = { editUnit = it }
+                        )
+                        StepperNumberField(
+                            valueText = editDurationVal,
+                            onValueTextChange = { editDurationVal = it },
+                            label = "Durée (${durationUnitLabel(editUnit).lowercase()})",
+                            minValue = 1,
+                            maxValue = maxDurationForUnit(editUnit)
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(c.subtleSurface)
+                                .border(1.dp, c.accentPrimary, RoundedCornerShape(12.dp))
+                                .clickable { showEditCalendarPicker = true }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Date cible", style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
+                                Text(
+                                    text = formatEpochDay(editCustomDeadline, todayEpochDay, strings),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = c.textPrimary
+                                )
+                                Text(
+                                    text = formatHumanDuration(todayEpochDay, editCustomDeadline),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = c.textSecondary
+                                )
+                            }
+                            Text("Choisir", style = MaterialTheme.typography.labelLarge, color = c.accentPrimary)
+                        }
+                    }
                     SegmentedPillRow(
                         items = DepositRhythm.entries,
                         selected = editRhythm,
@@ -1226,9 +1965,6 @@ fun VaultDetailScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val newDeadline = editDurationVal.toIntOrNull()?.takeIf { it > 0 }?.let {
-                        PlozaScheduleEngine.computeDeadlineEpochDay(todayEpochDay, it, editUnit)
-                    }
                     val updatedRule = (vault.scheduleRule ?: PlozaScheduleEngine.defaultRuleForRhythm(editRhythm, todayEpochDay)).copy(
                         frequency = when (editRhythm) {
                             DepositRhythm.DAILY -> ScheduleFrequency.DAILY
@@ -1237,12 +1973,27 @@ fun VaultDetailScreen(
                         },
                         occurrencesPerDay = editPerDay
                     )
-                    val res = onUpdateVault(editName, MoneyFormatter.parseToMinor(editTarget), newDeadline, editRhythm, updatedRule)
+                    val res = onUpdateVault(editName, MoneyFormatter.parseToMinor(editTarget), effectiveEditDeadline, editRhythm, updatedRule)
                     if (res.isValid) showEditDialog = false else editErr = res.errorMessage
                 }) { Text(strings.save) }
             },
             dismissButton = { TextButton(onClick = { showEditDialog = false }) { Text(strings.cancel) } }
         )
+
+        if (showEditCalendarPicker) {
+            PlozaCalendarDatePickerDialog(
+                initialEpochDay = editCustomDeadline,
+                minEpochDay = todayEpochDay + 1L,
+                maxEpochDay = maxEditDeadline,
+                confirmLabel = strings.confirm,
+                cancelLabel = strings.cancel,
+                onDismiss = { showEditCalendarPicker = false },
+                onConfirm = { picked ->
+                    editCustomDeadline = picked
+                    showEditCalendarPicker = false
+                }
+            )
+        }
     }
 
     if (showDeleteVaultDialog) {

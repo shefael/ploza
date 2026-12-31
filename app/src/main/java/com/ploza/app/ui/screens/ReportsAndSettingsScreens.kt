@@ -38,6 +38,8 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -842,6 +844,7 @@ fun SettingsScreen(
     onChangePin: (String, String) -> ValidationResult,
     onBiometricChange: (Boolean) -> Unit,
     onScreenPrivacyChange: (Boolean) -> Unit = {},
+    onSensitiveContentVisible: (Boolean) -> Unit = {},
     onAdConsentChange: (Boolean) -> Unit,
     onExportBackupBytes: suspend (String) -> Result<ByteArray>,
     onImportBackupBytes: suspend (ByteArray, String) -> Result<Unit>,
@@ -859,6 +862,13 @@ fun SettingsScreen(
     var editingTimePref by remember { mutableStateOf<NotificationPref?>(null) }
     var showExportDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showPinDialog, showRecoveryCode, showExportDialog, showImportDialog) {
+        onSensitiveContentVisible(showPinDialog || showRecoveryCode || showExportDialog || showImportDialog)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onSensitiveContentVisible(false) }
+    }
 
     var pendingExportBytes by remember { mutableStateOf<ByteArray?>(null) }
     var pendingCsvBytes by remember { mutableStateOf<ByteArray?>(null) }
@@ -1123,8 +1133,8 @@ fun SettingsScreen(
                         Icon(PlozaIconCatalog.Hidden, null, tint = c.textPrimary, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Column {
-                            Text("Masquer l'écran en multitâche", style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
-                            Text("Protège vos soldes dans les apps récentes", style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
+                            Text("Bloquer les captures d'écran", style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
+                            Text("Empêche les captures partout (toujours actif sur PIN et code de récupération)", style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
                         }
                     }
                     Switch(
